@@ -13,3 +13,8 @@ data/
 *.sqlite3
 dashboard/dist/
 *.log
+
+# Locally generated models and legacy presentation outputs
+artifacts/xgb/
+artifacts/figures/
+artifacts/mulenet_report.html
