@@ -263,8 +263,14 @@ export function createDemoApiClient({ baseUrl = DEMO_API_BASE, actorHint = null 
     getSession: (sessionId = null, options = {}) =>
       request(`/session${buildQuery({ session_id: sessionId })}`, options),
 
-    getEvents: (after = 0, { limit = 100, sessionId = null, ...rest } = {}) =>
-      request(`/events${buildQuery({ after, limit, session_id: sessionId })}`, rest),
+    getEvents: (afterOrOptions = 0, options = {}) => {
+      if (afterOrOptions && typeof afterOrOptions === "object") {
+        const { after = 0, limit = 100, sessionId = null, ...rest } = afterOrOptions;
+        return request(`/events${buildQuery({ after, limit, session_id: sessionId })}`, rest);
+      }
+      const { limit = 100, sessionId = null, ...rest } = options;
+      return request(`/events${buildQuery({ after: afterOrOptions, limit, session_id: sessionId })}`, rest);
+    },
 
     getPayments: (sessionId = null, options = {}) =>
       request(`/payments${buildQuery({ session_id: sessionId })}`, options),
@@ -320,6 +326,115 @@ export function createDemoApiClient({ baseUrl = DEMO_API_BASE, actorHint = null 
         actor: "operator",
         ...options,
       }),
+
+    // Investigation, Scenario, Case & Audit Methods (Issue #3, Operator-Only)
+    getScenarioStatus: (scenarioId, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}${buildQuery({ session_id: sessionId })}`,
+        { actor: "operator", ...rest }
+      ),
+
+    stepScenario: (scenarioId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}/step${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    resetScenario: (scenarioId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}/reset${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    getScenarioTrace: (scenarioId, { generation = null, sessionId = null, ...rest } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}/trace${buildQuery({ generation, session_id: sessionId })}`,
+        { actor: "operator", ...rest }
+      ),
+
+    evaluateScenario: (scenarioId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}/evaluate${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    getCase: (caseId, { scenarioId = null, sessionId = null, ...rest } = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}${buildQuery({ scenario_id: scenarioId, session_id: sessionId })}`,
+        { actor: "operator", ...rest }
+      ),
+
+    decideCase: (caseId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}/decision${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    holdTransaction: (caseId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}/hold${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    releaseTransaction: (caseId, body, { sessionId = null, ...rest } = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}/release${buildQuery({ session_id: sessionId })}`,
+        {
+          method: "POST",
+          body,
+          actor: "operator",
+          ...rest,
+        }
+      ),
+
+    getAudit: (params = {}, options = {}) => {
+      const {
+        verify_chain = true,
+        data_context = "SCENARIO_REPLAY",
+        scenario_id = null,
+        action = null,
+        limit = 50,
+        offset = 0,
+        sessionId = null,
+      } = params || {};
+      return request(
+        `/audit${buildQuery({
+          verify_chain,
+          data_context,
+          scenario_id,
+          action,
+          limit,
+          offset,
+          session_id: sessionId,
+        })}`,
+        { actor: "operator", ...options }
+      );
+    },
   };
 }
 

@@ -158,7 +158,7 @@ def derive_trace_params_from_status(status_response: Mapping[str, Any]) -> dict[
 
     latest_event = events[-1]
     as_of_ts = latest_event.get("effective_ts")
-    as_of_order = latest_event.get("accepted_event_order") or latest_event.get("ledger_event_order")
+    as_of_order = latest_event.get("ledger_event_order") or latest_event.get("accepted_event_order")
 
     query = build_trace_query(
         seed_txn_id=str(seed_txn_id),

@@ -94,12 +94,25 @@ try {
     "analytics",
     "explainPayment",
     "securityDemo",
+    "getScenarioStatus",
+    "stepScenario",
+    "resetScenario",
+    "getScenarioTrace",
+    "evaluateScenario",
+    "getCase",
+    "decideCase",
+    "holdTransaction",
+    "releaseTransaction",
+    "getAudit",
   ];
   for (const name of expectedMethods) {
     assert.equal(typeof client[name], "function", `Missing method ${name}`);
   }
 
   await client.getSession();
+  await client.getEvents({ sessionId: "s1", after: 3 });
+  assert.ok(calls.some((c) => c.url.includes("/events?after=3&limit=100&session_id=s1")));
+
   await client.submitPayment({ recipientId: "rcpt_pytm_01", amountPaise: 150000, operationId: generateOperationId() });
   await client.getPayment("pay_1");
   await client.submitCustomerResponse("pay_1", { response: "RECOGNIZED", operationId: generateOperationId() });
@@ -107,6 +120,16 @@ try {
   await client.analytics();
   await client.explainPayment("pay_1");
   await client.securityDemo({ kind: "VALID", operationId: generateOperationId() });
+  await client.getScenarioStatus("SCN-06");
+  await client.stepScenario("SCN-06", { operation_id: generateOperationId(), expected_generation: 0, expected_step: 0 });
+  await client.resetScenario("SCN-06", { operation_id: generateOperationId(), expected_generation: 0 });
+  await client.getScenarioTrace("SCN-06", { generation: 0 });
+  await client.evaluateScenario("SCN-05", { operation_id: generateOperationId(), generation: 0 });
+  await client.getCase("CASE_1");
+  await client.decideCase("CASE_1", { decision: "APPROVE", expected_version: 1, operation_id: generateOperationId(), reason_code: "RAPID_FORWARDING" });
+  await client.holdTransaction("CASE_1", { case_id: "CASE_1", expected_version: 2, operation_id: generateOperationId(), reason_code: "RAPID_FORWARDING", synthetic_confirmation: true });
+  await client.releaseTransaction("CASE_1", { case_id: "CASE_1", expected_version: 3, operation_id: generateOperationId(), reason_code: "VERIFIED_LEGITIMATE_ACTIVITY", synthetic_confirmation: true });
+  await client.getAudit({ verify_chain: true, data_context: "SCENARIO_REPLAY", scenario_id: "SCN-06" });
 
   assert.equal(calls[0].options.credentials, "same-origin");
   assert.equal(calls[0].options.headers["X-Requested-With"], "MuleTraceDemo");

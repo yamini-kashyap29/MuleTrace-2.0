@@ -31,6 +31,19 @@ from demo_gateway.config import (
     resolve_lan_origin,
 )
 from demo_gateway.core_client import CoreApiClient, CoreApiError
+from demo_gateway.investigation.mappers import GatewayMappingError
+from demo_gateway.investigation.service import (
+    decide_case as inv_decide_case,
+    evaluate_scenario as inv_evaluate_scenario,
+    get_audit_records as inv_get_audit_records,
+    get_case_detail as inv_get_case_detail,
+    get_scenario_status as inv_get_scenario_status,
+    get_scenario_trace as inv_get_scenario_trace,
+    hold_case_transaction as inv_hold_case_transaction,
+    release_case_transaction as inv_release_case_transaction,
+    reset_scenario as inv_reset_scenario,
+    step_scenario as inv_step_scenario,
+)
 from demo_gateway.payment_service import (
     execute_customer_payment,
     run_security_demonstration,
@@ -96,6 +109,63 @@ class SecurityDemoRequest(BaseModel):
     operation_id: StrictStr = Field(pattern=UUID_PATTERN)
 
 
+class ScenarioStepBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    expected_generation: StrictInt = Field(ge=0)
+    expected_step: StrictInt = Field(ge=0)
+    mode: Literal["step"] = "step"
+    max_events: StrictInt = Field(default=1, ge=1, le=1)
+
+
+class ScenarioResetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    expected_generation: StrictInt = Field(ge=0)
+
+
+class ScenarioEvaluateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    generation: StrictInt | None = Field(default=None, ge=0)
+    legitimate_activity_indicators: list[StrictStr] | None = Field(default=None, max_length=16)
+
+
+class CaseDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    decision: Literal["APPROVE", "RELEASE", "OVERRIDE"]
+    expected_version: StrictInt = Field(ge=1)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    reason_code: StrictStr = Field(min_length=1, max_length=128)
+    data_context: StrictStr = Field(default="SCENARIO_REPLAY", min_length=1, max_length=64)
+    scenario_id: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+
+
+class CaseHoldBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    txn_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    case_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    expected_version: StrictInt = Field(ge=1)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    reason_code: StrictStr = Field(min_length=1, max_length=128)
+    ttl_sec: StrictInt = Field(default=3600, ge=60, le=86400)
+    data_context: StrictStr = Field(default="SCENARIO_REPLAY", min_length=1, max_length=64)
+    scenario_id: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    synthetic_confirmation: bool = False
+
+
+class CaseReleaseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    txn_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    case_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    expected_version: StrictInt = Field(ge=1)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    reason_code: StrictStr = Field(min_length=1, max_length=128)
+    data_context: StrictStr = Field(default="SCENARIO_REPLAY", min_length=1, max_length=64)
+    scenario_id: StrictStr | None = Field(default=None, min_length=1, max_length=32)
+    synthetic_confirmation: bool = False
+
+
 def _error_json(
     code: str,
     status_code: int,
@@ -146,6 +216,14 @@ def create_gateway_app(
                 "ERR_ROUTE_NOT_EXPOSED",
                 403,
                 "Core banking API routes are not exposed through the demo gateway.",
+            )
+
+        # Operator-only investigation UI is loopback-restricted
+        if (path == "/investigation" or path.startswith("/investigation/")) and not is_loopback_request(request):
+            return _error_json(
+                "ERR_LOOPBACK_REQUIRED",
+                403,
+                "Investigation interface is restricted to the local loopback interface.",
             )
 
         # Bounded request size check for mutations
@@ -206,6 +284,10 @@ def create_gateway_app(
 
     @app.exception_handler(CoreApiError)
     async def handle_core_error(_request: Request, exc: CoreApiError):
+        return _error_json(exc.code, exc.status_code, exc.message, retryable=exc.retryable)
+
+    @app.exception_handler(GatewayMappingError)
+    async def handle_mapping_error(_request: Request, exc: GatewayMappingError):
         return _error_json(exc.code, exc.status_code, exc.message, retryable=exc.retryable)
 
     @app.exception_handler(GatewayConfigError)
@@ -639,6 +721,190 @@ def create_gateway_app(
         )
 
     # ------------------------------------------------------------------
+    # Investigation, Scenario, Case & Audit Routes (Issue #3, Operator-Only)
+    # ------------------------------------------------------------------
+
+    def _validate_optional_session(session_id: str | None) -> None:
+        if session_id is not None:
+            session_store.require_active_session(session_id)
+
+    @app.get("/demo/v1/scenarios/{scenario_id}")
+    def get_scenario(
+        scenario_id: str,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        _validate_optional_session(session_id)
+        return inv_get_scenario_status(upstream, scenario_id)
+
+    @app.post("/demo/v1/scenarios/{scenario_id}/step")
+    def post_scenario_step(
+        scenario_id: str,
+        body: ScenarioStepBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_step_scenario(
+            upstream,
+            scenario_id,
+            operation_id=body.operation_id,
+            expected_generation=body.expected_generation,
+            expected_step=body.expected_step,
+        )
+
+    @app.post("/demo/v1/scenarios/{scenario_id}/reset")
+    def post_scenario_reset(
+        scenario_id: str,
+        body: ScenarioResetBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_reset_scenario(
+            upstream,
+            scenario_id,
+            operation_id=body.operation_id,
+            expected_generation=body.expected_generation,
+        )
+
+    @app.get("/demo/v1/scenarios/{scenario_id}/trace")
+    def get_scenario_trace(
+        scenario_id: str,
+        request: Request,
+        generation: int | None = Query(default=None, ge=0),
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        _validate_optional_session(session_id)
+        return inv_get_scenario_trace(upstream, scenario_id, generation=generation)
+
+    @app.post("/demo/v1/scenarios/{scenario_id}/evaluate")
+    def post_scenario_evaluate(
+        scenario_id: str,
+        body: ScenarioEvaluateBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_evaluate_scenario(
+            upstream,
+            scenario_id,
+            operation_id=body.operation_id,
+            generation=body.generation,
+            legitimate_activity_indicators=body.legitimate_activity_indicators,
+        )
+
+    @app.get("/demo/v1/cases/{case_id}")
+    def get_case(
+        case_id: str,
+        request: Request,
+        scenario_id: str | None = Query(default=None, min_length=1, max_length=32),
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        _validate_optional_session(session_id)
+        return inv_get_case_detail(upstream, case_id, scenario_id=scenario_id)
+
+    @app.post("/demo/v1/cases/{case_id}/decision")
+    def post_case_decision(
+        case_id: str,
+        body: CaseDecisionBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_decide_case(
+            upstream,
+            case_id,
+            decision=body.decision,
+            expected_version=body.expected_version,
+            operation_id=body.operation_id,
+            reason_code=body.reason_code,
+            data_context=body.data_context,
+            scenario_id=body.scenario_id,
+        )
+
+    @app.post("/demo/v1/cases/{case_id}/hold")
+    def post_case_hold(
+        case_id: str,
+        body: CaseHoldBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_hold_case_transaction(
+            upstream,
+            case_id,
+            txn_id=body.txn_id,
+            body_case_id=body.case_id,
+            expected_version=body.expected_version,
+            operation_id=body.operation_id,
+            reason_code=body.reason_code,
+            ttl_sec=body.ttl_sec,
+            data_context=body.data_context,
+            scenario_id=body.scenario_id,
+            synthetic_confirmation=body.synthetic_confirmation,
+        )
+
+    @app.post("/demo/v1/cases/{case_id}/release")
+    def post_case_release(
+        case_id: str,
+        body: CaseReleaseBody,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        _validate_optional_session(session_id)
+        return inv_release_case_transaction(
+            upstream,
+            case_id,
+            txn_id=body.txn_id,
+            body_case_id=body.case_id,
+            expected_version=body.expected_version,
+            operation_id=body.operation_id,
+            reason_code=body.reason_code,
+            data_context=body.data_context,
+            scenario_id=body.scenario_id,
+            synthetic_confirmation=body.synthetic_confirmation,
+        )
+
+    @app.get("/demo/v1/audit")
+    def get_audit(
+        request: Request,
+        verify_chain: bool = Query(default=True),
+        data_context: str = Query(default="SCENARIO_REPLAY", min_length=1, max_length=64),
+        scenario_id: str | None = Query(default=None, min_length=1, max_length=32),
+        action: str | None = Query(default=None, min_length=1, max_length=128),
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        _validate_optional_session(session_id)
+        return inv_get_audit_records(
+            upstream,
+            verify_chain=verify_chain,
+            data_context=data_context,
+            scenario_id=scenario_id,
+            action=action,
+            limit=limit,
+            offset=offset,
+        )
+
+    # ------------------------------------------------------------------
     # Temporary Stage 1 & Scoped React Mobile Entries
     # ------------------------------------------------------------------
 
@@ -655,6 +921,14 @@ def create_gateway_app(
             "/mobile",
             StaticFiles(directory=str(mobile_static_dir), html=True),
             name="mobile_entry",
+        )
+
+    investigation_static_dir = Path(__file__).resolve().parent / "static" / "investigation"
+    if investigation_static_dir.is_dir():
+        app.mount(
+            "/investigation",
+            StaticFiles(directory=str(investigation_static_dir), html=True),
+            name="investigation_entry",
         )
 
     # Serve built dashboard static files for phone & laptop access on one port

@@ -19,7 +19,7 @@ export function hasSettledSeed(status) {
  * Automatically fetches backend-derived trace after each confirmed scenario step
  * when a settled seed exists. Discards stale responses on scenario/generation change.
  */
-export function useTraceData({ scenarioId, sessionId, status, apiClient }) {
+export function useTraceData({ scenarioId, sessionId, status, apiClient, refreshKey = null }) {
   const [traceData, setTraceData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -72,7 +72,7 @@ export function useTraceData({ scenarioId, sessionId, status, apiClient }) {
     return () => {
       if (abortRef.current) abortRef.current.abort();
     };
-  }, [scenarioId, sessionId, generation, currentStep, settled, fetchTrace]);
+  }, [scenarioId, sessionId, generation, currentStep, settled, refreshKey, fetchTrace]);
 
   return {
     traceData,

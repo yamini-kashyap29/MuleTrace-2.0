@@ -100,7 +100,7 @@ class CoreApiClient:
     @staticmethod
     def _sanitize_error(response: httpx.Response) -> CoreApiError:
         status = response.status_code
-        retryable = status >= 500 or status == 429
+        retryable = status >= 500 or status == 429 or status in (408, 409)
         try:
             payload = response.json()
         except ValueError:
@@ -121,19 +121,27 @@ class CoreApiClient:
         else:
             code = f"CORE_HTTP_{status}"
             msg = "Core banking request rejected."
+        for marker in ("Bearer ", "analyst_", "auditor_", "MULETRACE_"):
+            if marker in msg:
+                msg = "Core banking authorization or configuration error."
+                break
         return CoreApiError(code, status, msg, retryable=retryable)
 
-    def _get(self, path: str, *, headers: dict[str, str] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        params: dict[str, Any] | None = None,
+        timeout_msg: str = "Core banking request timed out.",
+    ) -> dict[str, Any]:
         try:
             with self._client() as client:
-                resp = client.get(path, headers=headers, params=params)
+                resp = client.request(method, path, json=json_body, headers=headers, params=params)
         except httpx.TimeoutException as exc:
-            raise CoreApiError(
-                "CORE_TIMEOUT",
-                504,
-                "Core banking request timed out.",
-                retryable=True,
-            ) from exc
+            raise CoreApiError("CORE_TIMEOUT", 504, timeout_msg, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise CoreApiError(
                 "CORE_UNAVAILABLE",
@@ -145,6 +153,35 @@ class CoreApiClient:
         if resp.status_code >= 400:
             raise self._sanitize_error(resp)
         return resp.json()
+
+    def _get(
+        self,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self._request("GET", path, headers=headers, params=params)
+
+    def _post(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any],
+        headers: dict[str, str] | None = None,
+        timeout_msg: str = "Core banking request timed out.",
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            path,
+            json_body=json_body,
+            headers=headers,
+            timeout_msg=timeout_msg,
+        )
+
+    # ------------------------------------------------------------------
+    # Primary Banking & Analytics Allowlisted Operations
+    # ------------------------------------------------------------------
 
     def health(self) -> dict[str, Any]:
         """Query core /health endpoint."""
@@ -174,24 +211,89 @@ class CoreApiClient:
 
     def ingest_transaction(self, signed_payload: dict[str, Any]) -> dict[str, Any]:
         """Forward a server-signed transaction payload to core POST /transactions/ingest."""
-        try:
-            with self._client() as client:
-                resp = client.post("/transactions/ingest", json=signed_payload)
-        except httpx.TimeoutException as exc:
-            raise CoreApiError(
-                "CORE_TIMEOUT",
-                504,
-                "Core banking ingestion timed out; reconcile using same operation_id.",
-                retryable=True,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise CoreApiError(
-                "CORE_UNAVAILABLE",
-                503,
-                "Core banking backend is unreachable on loopback.",
-                retryable=True,
-            ) from exc
+        return self._post(
+            "/transactions/ingest",
+            json_body=signed_payload,
+            timeout_msg="Core banking ingestion timed out; reconcile using same operation_id.",
+        )
 
-        if resp.status_code >= 400:
-            raise self._sanitize_error(resp)
-        return resp.json()
+    # ------------------------------------------------------------------
+    # Investigation Allowlisted Operations (Issue #3)
+    # ------------------------------------------------------------------
+
+    def get_scenario_status(self, scenario_id: str) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(f"/replay/scenarios/{scenario_id}", headers={"Authorization": bearer})
+
+    def step_scenario(self, scenario_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/replay/scenarios/{scenario_id}/start",
+            json_body=body,
+            headers={"Authorization": bearer},
+            timeout_msg="Scenario step timed out; status may have updated, refresh before retrying.",
+        )
+
+    def reset_scenario(self, scenario_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/replay/scenarios/{scenario_id}/reset",
+            json_body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def get_trace(self, account_token: str, query: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            f"/trace/{account_token}",
+            headers={"Authorization": bearer},
+            params=query,
+        )
+
+    def evaluate_intervention(self, account_token: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/interventions/{account_token}/evaluate",
+            json_body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def get_case(self, case_id: str, query: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            f"/interventions/cases/{case_id}",
+            headers={"Authorization": bearer},
+            params=query,
+        )
+
+    def decide_case(self, case_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/interventions/{case_id}/decision",
+            json_body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def hold_transaction(self, txn_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/transactions/{txn_id}/hold",
+            json_body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def release_transaction(self, txn_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/transactions/{txn_id}/release",
+            json_body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def get_audit(self, query: dict[str, Any]) -> dict[str, Any]:
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            "/audit",
+            headers={"Authorization": bearer},
+            params=query,
+        )

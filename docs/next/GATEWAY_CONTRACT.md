@@ -36,7 +36,7 @@ import {
 | `resetSession(sessionId = null)` | operator | `POST /demo/v1/sessions/reset` |
 | `pair(code)` | customer | `POST /demo/v1/pair` |
 | `getSession(sessionId = null)` | scoped | `GET /demo/v1/session` |
-| `getEvents(after = 0, { limit = 100, sessionId = null })` | scoped | `GET /demo/v1/events?after=N` |
+| `getEvents(after = 0, { limit = 100, sessionId = null })` *(or `getEvents({ sessionId, after, limit })`)* | scoped | `GET /demo/v1/events?after=N` |
 | `getPayments(sessionId = null)` | scoped | `GET /demo/v1/payments` |
 | `submitPayment({ recipientId, amountPaise, operationId })` | customer | `POST /demo/v1/payments` |
 | `getPayment(paymentId, { sessionId = null })` | scoped | `GET /demo/v1/payments/{payment_id}` |
@@ -45,6 +45,16 @@ import {
 | `analytics()` | operator | `GET /demo/v1/analytics` |
 | `explainPayment(paymentId, { sessionId = null })` | operator | `GET /demo/v1/explain/{payment_id}` |
 | `securityDemo({ kind, operationId })` | operator | `POST /demo/v1/security-demo` |
+| `getScenarioStatus(scenarioId)` | operator | `GET /demo/v1/scenarios/{scenario_id}` |
+| `stepScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/step` |
+| `resetScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/reset` |
+| `getScenarioTrace(scenarioId, { generation })` | operator | `GET /demo/v1/scenarios/{scenario_id}/trace` |
+| `evaluateScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/evaluate` |
+| `getCase(caseId, { scenarioId })` | operator | `GET /demo/v1/cases/{case_id}` |
+| `decideCase(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/decision` |
+| `holdTransaction(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/hold` |
+| `releaseTransaction(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/release` |
+| `getAudit(params)` | operator | `GET /demo/v1/audit` |
 
 ---
 
@@ -228,6 +238,6 @@ When `available === false`, `risk_score` is `null` and `unavailable_reason` expl
 
 ---
 
-## 4. Investigation Adapter Readiness (Issue #3 / Raksha)
+## 4. Investigation Integration (Issue #3 / Raksha)
 
-The gateway preserves strict separation between `PRIMARY_SYNTHETIC` and `SCENARIO_REPLAY` contexts. When Raksha provides tested scenario/case/audit request mappers under `demo_gateway/investigation/`, they mount on `demo_gateway/app.py` behind `authenticate_operator` (loopback-only + operator auth) and `CoreApiClient`, without exposing an arbitrary upstream proxy.
+All 10 investigation routes (`/demo/v1/scenarios/*`, `/demo/v1/cases/*`, `/demo/v1/audit`) are registered on `demo_gateway/app.py`, backed by `demo_gateway/investigation/mappers.py` and `demo_gateway/investigation/service.py`. Every investigation endpoint enforces loopback-only operator auth, server-side analyst Bearer injection, Origin/CSRF validation, generation/step/version/UUID checks, and strict separation between `PRIMARY_SYNTHETIC` mobile payments and `SCENARIO_REPLAY` data.

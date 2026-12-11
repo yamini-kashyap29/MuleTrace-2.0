@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import "./investigation.css";
 import StatusBadge from "./components/StatusBadge";
 import EmptyState from "./components/EmptyState";
@@ -27,19 +27,12 @@ export default function InvestigationPage({
   apiClient = null,
 }) {
   const [selectedScenario, setSelectedScenario] = useState(ALLOWED_SCENARIOS[0]);
-  const [selectedHopIndex, setSelectedHopIndex] = useState(null);
+  const [selectedTxnId, setSelectedTxnId] = useState(null);
   const gatewayAvailable = Boolean(apiClient);
 
   const replay = useScenarioReplay({
     scenarioId: selectedScenario,
     sessionId,
-    apiClient,
-  });
-
-  const trace = useTraceData({
-    scenarioId: selectedScenario,
-    sessionId,
-    status: replay.status,
     apiClient,
   });
 
@@ -49,6 +42,18 @@ export default function InvestigationPage({
     generation: replay.status?.generation ?? null,
     apiClient,
   });
+
+  const trace = useTraceData({
+    scenarioId: selectedScenario,
+    sessionId,
+    status: replay.status,
+    apiClient,
+    refreshKey: caseReview.ledgerResult?.status || caseReview.caseData?.version || null,
+  });
+
+  useEffect(() => {
+    setSelectedTxnId(null);
+  }, [selectedScenario, replay.status?.generation]);
 
   const hops = trace.traceData?.trace?.hops || [];
 
@@ -70,7 +75,7 @@ export default function InvestigationPage({
       </header>
 
       <ErrorBanner
-        error={replay.error}
+        error={replay.error || trace.error}
         onRetry={replay.pendingRetryOp ? replay.executeStep : replay.refreshStatus}
       />
 
@@ -87,7 +92,7 @@ export default function InvestigationPage({
         />
       ) : (
         <div className="inv-grid">
-          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+          <aside className="inv-col inv-sidebar">
             <ScenarioCards
               selectedScenario={selectedScenario}
               onSelect={setSelectedScenario}
@@ -104,13 +109,31 @@ export default function InvestigationPage({
               onReset={replay.resetScenario}
               onRefresh={replay.refreshStatus}
             />
-          </div>
+          </aside>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+          <div className="inv-col inv-workspace">
             <ConservationPanel
               traceData={trace.traceData}
               unavailableReason={trace.unavailableReason}
             />
+
+            {trace.settled && hops.length > 0 ? (
+              <>
+                <TraceGraph
+                  hops={hops}
+                  selectedTxnId={selectedTxnId}
+                  onSelectTxn={setSelectedTxnId}
+                  scenarioId={selectedScenario}
+                  generation={replay.status?.generation ?? null}
+                />
+                <TraceTimeline
+                  hops={hops}
+                  selectedTxnId={selectedTxnId}
+                  onSelectTxn={setSelectedTxnId}
+                />
+              </>
+            ) : null}
+
             <CaseReviewPanel
               caseData={caseReview.caseData}
               ledgerResult={caseReview.ledgerResult}
@@ -118,7 +141,7 @@ export default function InvestigationPage({
                 (replay.status?.events_processed || []).find(
                   (ev) =>
                     ev.txn_id !== replay.status?.seed_txn_id &&
-                    ["PENDING", "VALIDATED_PENDING_PROCESSING"].includes(
+                    ["PENDING", "VALIDATED_PENDING_PROCESSING", "HELD"].includes(
                       String(ev.status || "").toUpperCase()
                     )
                 ) || null
@@ -134,20 +157,7 @@ export default function InvestigationPage({
               onHold={caseReview.holdTransaction}
               onRelease={caseReview.releaseTransaction}
             />
-            {trace.settled && hops.length > 0 ? (
-              <>
-                <TraceGraph
-                  hops={hops}
-                  selectedHopIndex={selectedHopIndex}
-                  onSelectHop={setSelectedHopIndex}
-                />
-                <TraceTimeline
-                  hops={hops}
-                  selectedHopIndex={selectedHopIndex}
-                  onSelectHop={setSelectedHopIndex}
-                />
-              </>
-            ) : null}
+
             <details className="inv-details">
               <summary>Technical session details</summary>
               <p>Session ID: {sessionId || "None"}</p>
