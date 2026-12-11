@@ -8,8 +8,10 @@ import ScenarioControls from "./components/ScenarioControls";
 import TraceGraph from "./components/TraceGraph";
 import TraceTimeline from "./components/TraceTimeline";
 import ConservationPanel from "./components/ConservationPanel";
+import CaseReviewPanel from "./components/CaseReviewPanel";
 import { useScenarioReplay } from "./hooks/useScenarioReplay";
 import { useTraceData } from "./hooks/useTraceData";
+import { useCaseReview } from "./hooks/useCaseReview";
 import { ALLOWED_SCENARIOS } from "./utils/formatters";
 
 /**
@@ -38,6 +40,13 @@ export default function InvestigationPage({
     scenarioId: selectedScenario,
     sessionId,
     status: replay.status,
+    apiClient,
+  });
+
+  const caseReview = useCaseReview({
+    scenarioId: selectedScenario,
+    sessionId,
+    generation: replay.status?.generation ?? null,
     apiClient,
   });
 
@@ -95,6 +104,17 @@ export default function InvestigationPage({
             <ConservationPanel
               traceData={trace.traceData}
               unavailableReason={trace.unavailableReason}
+            />
+            <CaseReviewPanel
+              caseData={caseReview.caseData}
+              settled={trace.settled}
+              loading={caseReview.loading}
+              mutating={caseReview.mutating}
+              error={caseReview.error}
+              userRole={userRole}
+              onEvaluate={caseReview.evaluateCase}
+              onRefreshCase={caseReview.refreshCase}
+              onApprove={caseReview.submitDecision}
             />
             {trace.settled && hops.length > 0 ? (
               <>

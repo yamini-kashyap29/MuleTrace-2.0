@@ -5,6 +5,7 @@ from .mappers import (
     GatewayMappingError,
     build_audit_query,
     build_case_decision_body,
+    build_evaluate_body,
     build_hold_body,
     build_release_body,
     build_replay_reset_body,

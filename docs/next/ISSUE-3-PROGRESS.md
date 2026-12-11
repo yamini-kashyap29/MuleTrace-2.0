@@ -60,8 +60,9 @@
 - **Gateway Contract (`demo_gateway/`):** `demo_gateway/` and `dashboard/src/shared/demoApi.js` are not yet present on `develop`. `demo_gateway/investigation/mappers.py` is ready for Yamini's gateway to import, and `InvestigationPage` / `AuditPage` accept an injectable `apiClient` (defaulting to an explicit unavailable state when `demoApi` is not wired).
 - **Shell & Routing (`App.jsx`):** Waiting on Ganavi (Issue #2) to register `/#/bank/investigate` (`InvestigationPage`) and `/#/bank/audit` (`AuditPage`) from `dashboard/src/investigation/index.js` with `{ sessionId, selectedPaymentId }`.
 - **Shared Foundation Verification:**
-  - `demo_gateway/tests/investigation/` + `tests/test_issue3_trace.py`: **43 passed**
-  - `dashboard/tests/investigation/*.test.mjs`: **13 passed** (foundation + C1 Part A + C1 Part B & C2)
+  - `demo_gateway/tests/investigation/` + `tests/test_issue3_cases.py`: **16 passed**
+  - `dashboard/tests/investigation/*.test.mjs`: **16 passed** (foundation + C1 + C2 + C3)
   - `dashboard` Vite build: **Passed**
+- **C3 (Investigation Cases & Intervention Recommendations):** Implemented `build_evaluate_body` in `demo_gateway/investigation/mappers.py`, `caseHelpers.js`, `useCaseReview.js`, and `CaseReviewPanel.jsx` wired into `InvestigationPage.jsx`. Distinguishes `RECOMMEND_LIEN` ("Recommendation for review — no lien has been applied."), `APPROVED` (no ledger enforcement), `SCENARIO_FIXTURE` provenance, and `MISSING_RISK_EVIDENCE` (SCN-06).
 - **C1 Part A (Scenario Selection & Chronological Replay Controls):** Implemented `ScenarioCards.jsx`, `ScenarioControls.jsx`, and `useScenarioReplay.js` with `AbortController` stale-read discard, strict UUID `operation_id`, timeout retry preservation, 409 conflict refresh, bounded sequential `Run to end` + `Pause`, explicit reset confirmation, and `AUDITOR` read-only mode. Live gateway flow remains pending Yamini's `demo_gateway/` routes.
 - **C1 Part B & C2 (Animated Fund Journey & Backend-Derived Conservation):** Implemented `derive_trace_params_from_status` in `demo_gateway/investigation/mappers.py`, `useTraceData.js`, `TraceGraph.jsx` (Cytoscape), `TraceTimeline.jsx`, `ConservationPanel.jsx`, and `traceHelpers.js`. Verified SCN-06 conservation values and core trace behavior against `tests/test_issue3_trace.py`.

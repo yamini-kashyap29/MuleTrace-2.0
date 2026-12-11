@@ -174,6 +174,37 @@ def derive_trace_params_from_status(status_response: Mapping[str, Any]) -> dict[
     }
 
 
+def build_evaluate_body(
+    *,
+    seed_txn_id: str,
+    start_ts: int,
+    start_order: int,
+    as_of_ts: int,
+    as_of_order: int,
+    scenario_id: str,
+    operation_id: str,
+    data_context: str = "SCENARIO_REPLAY",
+    legitimate_activity_indicators: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build strict POST /interventions/{account_token}/evaluate request body."""
+    validate_scenario_id(scenario_id)
+    body: dict[str, Any] = {
+        "seed_txn_id": str(seed_txn_id),
+        "start_ts": int(start_ts),
+        "start_order": int(start_order),
+        "as_of_ts": int(as_of_ts),
+        "as_of_order": int(as_of_order),
+        "data_context": str(data_context),
+        "scenario_id": scenario_id,
+        "operation_id": validate_uuid(operation_id, "operation_id"),
+    }
+    if legitimate_activity_indicators:
+        body["legitimate_activity_indicators"] = [
+            str(item) for item in legitimate_activity_indicators
+        ]
+    return body
+
+
 def build_case_decision_body(
     *,
     operation_id: str,
