@@ -6,6 +6,7 @@ import PaymentsPage from "./bank/PaymentsPage.jsx";
 import SecurityChecks from "./bank/SecurityChecks.jsx";
 import { InvestigationPage, AuditPage } from "./investigation/index.js";
 import { createEventPoller } from "./shared/demoApi.js";
+import { ALLOWED_SCENARIOS } from "./investigation/utils/formatters.js";
 
 const NAV_ITEMS = [
   { path: "/bank", label: "Overview", icon: "home" },
@@ -190,6 +191,7 @@ export default function App({ demoApi = null }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const lastSequence = useRef(0);
   const [sessionId, setSessionId] = useState("");
+  const [investigationScenarioId, setInvestigationScenarioId] = useState(ALLOWED_SCENARIOS[0]);
 
   useEffect(() => {
     const updateRoute = () => setRoute(routeFromHash());
@@ -437,6 +439,8 @@ export default function App({ demoApi = null }) {
             <InvestigationPage
               sessionId={workspace?.session?.session_id || null}
               selectedPaymentId={selectedPaymentId || null}
+              scenarioId={investigationScenarioId}
+              onScenarioChange={setInvestigationScenarioId}
               apiClient={activeDemoApi}
             />
           )}
@@ -451,7 +455,7 @@ export default function App({ demoApi = null }) {
               sessionId={workspace?.session?.session_id || null}
               selectedPaymentId={selectedPaymentId || null}
               dataContext="SCENARIO_REPLAY"
-              scenarioId={null}
+              scenarioId={investigationScenarioId}
               apiClient={activeDemoApi}
             />
           )}

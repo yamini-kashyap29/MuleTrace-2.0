@@ -45,6 +45,16 @@ import {
 | `analytics()` | operator | `GET /demo/v1/analytics` |
 | `explainPayment(paymentId, { sessionId = null })` | operator | `GET /demo/v1/explain/{payment_id}` |
 | `securityDemo({ kind, operationId })` | operator | `POST /demo/v1/security-demo` |
+| `getScenarioStatus(scenarioId)` | operator | `GET /demo/v1/scenarios/{scenario_id}/status` |
+| `stepScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/step` |
+| `resetScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/reset` |
+| `getScenarioTrace(scenarioId, { generation })` | operator | `GET /demo/v1/scenarios/{scenario_id}/trace` |
+| `evaluateScenario(scenarioId, body)` | operator | `POST /demo/v1/scenarios/{scenario_id}/evaluate` |
+| `getCase(caseId, { scenario_id })` | operator | `GET /demo/v1/cases/{case_id}?scenario_id={scenario_id}` |
+| `decideCase(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/decision` |
+| `holdTransaction(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/transactions/{txn_id}/hold` |
+| `releaseTransaction(caseId, body)` | operator | `POST /demo/v1/cases/{case_id}/transactions/{txn_id}/release` |
+| `getAudit({ scenario_id, verify_chain, action, limit, offset })` | operator | `GET /demo/v1/audit` |
 
 ---
 
@@ -228,6 +238,10 @@ When `available === false`, `risk_score` is `null` and `unavailable_reason` expl
 
 ---
 
-## 4. Investigation Adapter Readiness (Issue #3 / Raksha)
+## 4. Investigation and Audit Adapter (Issue #3 / Raksha)
 
-The gateway preserves strict separation between `PRIMARY_SYNTHETIC` and `SCENARIO_REPLAY` contexts. When Raksha provides tested scenario/case/audit request mappers under `demo_gateway/investigation/`, they mount on `demo_gateway/app.py` behind `authenticate_operator` (loopback-only + operator auth) and `CoreApiClient`, without exposing an arbitrary upstream proxy.
+The investigation adapter is mounted on `demo_gateway/app.py` and maps the allowlisted `SCN-04`, `SCN-05`, and `SCN-06` operations to the existing core scenario, trace, intervention, hold/release, and audit routes. The gateway derives trace/evaluation windows from core scenario status; the browser cannot supply arbitrary upstream paths, account tokens, or analyst credentials.
+
+All browser requests use the HttpOnly operator session. Core API Bearer credentials are resolved server-side from `MULETRACE_ANALYST_KEYS`; analyst credentials are required for case decisions and ledger actions, while analyst or auditor credentials may serve reads. Mutations additionally require the gateway CSRF header and enforce strict request schemas, case/transaction path matching, generation checks, and synthetic confirmation for holds/releases.
+
+`PRIMARY_SYNTHETIC` and `SCENARIO_REPLAY` remain separate. Investigation routes currently expose only the allowlisted `SCENARIO_REPLAY` context; audit reads require an explicit allowlisted `scenario_id`.

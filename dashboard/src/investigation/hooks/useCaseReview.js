@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { generateOperationId } from "./useScenarioReplay";
+import { mapCaseResponse } from "../utils/caseHelpers";
 
 /**
  * Manages C3 case evaluation, case reads, and analyst recommendation approval.
@@ -33,7 +34,7 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
         generation,
       });
       setPendingEvalOpId(null);
-      setCaseData(res);
+      setCaseData(mapCaseResponse({ ...res, scenario_id: scenarioId }, { scenario_id: scenarioId }));
       return res;
     } catch (err) {
       if (err?.code === "TIMEOUT" || err?.status === 408 || err?.status === 504) {
@@ -65,8 +66,13 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
       setLoading(true);
       setError(null);
       try {
-        const res = await apiClient.getCase(caseId);
-        setCaseData(res);
+        const res = await apiClient.getCase(caseId, {
+          data_context: "SCENARIO_REPLAY",
+          scenario_id: scenarioId,
+        });
+        setCaseData((current) =>
+          mapCaseResponse({ ...res, scenario_id: scenarioId }, current ?? { scenario_id: scenarioId })
+        );
         return res;
       } catch (err) {
         setError({
@@ -79,7 +85,7 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
         setLoading(false);
       }
     },
-    [apiClient]
+    [apiClient, scenarioId]
   );
 
   const submitDecision = useCallback(
@@ -98,7 +104,9 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
           data_context: "SCENARIO_REPLAY",
           scenario_id: scenarioId,
         });
-        setCaseData(res);
+        setCaseData((current) =>
+          mapCaseResponse({ ...res, scenario_id: scenarioId }, current ?? { scenario_id: scenarioId })
+        );
         return res;
       } catch (err) {
         if (err?.status === 409) {
@@ -137,7 +145,11 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
           scenario_id: scenarioId,
           synthetic_confirmation: true,
         });
-        if (res?.case) setCaseData(res.case);
+        if (res?.case) {
+          setCaseData((current) =>
+            mapCaseResponse({ ...res, scenario_id: scenarioId }, current ?? { scenario_id: scenarioId })
+          );
+        }
         if (res?.ledger_result) setLedgerResult(res.ledger_result);
         return res;
       } catch (err) {
@@ -174,7 +186,11 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
           scenario_id: scenarioId,
           synthetic_confirmation: true,
         });
-        if (res?.case) setCaseData(res.case);
+        if (res?.case) {
+          setCaseData((current) =>
+            mapCaseResponse({ ...res, scenario_id: scenarioId }, current ?? { scenario_id: scenarioId })
+          );
+        }
         if (res?.ledger_result) setLedgerResult(res.ledger_result);
         return res;
       } catch (err) {

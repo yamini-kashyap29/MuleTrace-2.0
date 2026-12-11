@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -146,6 +147,35 @@ class CoreApiClient:
             raise self._sanitize_error(resp)
         return resp.json()
 
+    def _post(
+        self,
+        path: str,
+        *,
+        body: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            with self._client() as client:
+                resp = client.post(path, headers=headers, json=body)
+        except httpx.TimeoutException as exc:
+            raise CoreApiError(
+                "CORE_TIMEOUT",
+                504,
+                "Core banking request timed out.",
+                retryable=True,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise CoreApiError(
+                "CORE_UNAVAILABLE",
+                503,
+                "Core banking backend is unreachable on loopback.",
+                retryable=True,
+            ) from exc
+
+        if resp.status_code >= 400:
+            raise self._sanitize_error(resp)
+        return resp.json()
+
     def health(self) -> dict[str, Any]:
         """Query core /health endpoint."""
         return self._get("/health")
@@ -170,6 +200,95 @@ class CoreApiClient:
             f"/accounts/{account_token}/explain",
             headers={"Authorization": bearer},
             params={"bank_id": bank_id},
+        )
+
+    def scenario_status(self, scenario_id: str) -> dict[str, Any]:
+        """Read an allowlisted scenario replay status using server-side analyst credentials."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            f"/replay/scenarios/{quote(scenario_id, safe='')}",
+            headers={"Authorization": bearer},
+        )
+
+    def step_scenario(self, scenario_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Advance one allowlisted scenario step as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/replay/scenarios/{quote(scenario_id, safe='')}/start",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def reset_scenario(self, scenario_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Reset one allowlisted scenario generation as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/replay/scenarios/{quote(scenario_id, safe='')}/reset",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def trace_account(self, account_token: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Read a scenario-scoped account trace using server-side analyst credentials."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            f"/trace/{quote(account_token, safe='')}",
+            headers={"Authorization": bearer},
+            params=params,
+        )
+
+    def evaluate_intervention(self, account_token: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Evaluate a scenario-scoped intervention recommendation as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/interventions/{quote(account_token, safe='')}/evaluate",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def get_intervention_case(self, case_id: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Read an allowlisted intervention case using server-side analyst credentials."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            f"/interventions/cases/{quote(case_id, safe='')}",
+            headers={"Authorization": bearer},
+            params=params,
+        )
+
+    def decide_intervention(self, case_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Record a case decision as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/interventions/{quote(case_id, safe='')}/decision",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def hold_transaction(self, txn_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Place an authorized, case-bound synthetic hold as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/transactions/{quote(txn_id, safe='')}/hold",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def release_transaction(self, txn_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Release an authorized, case-bound synthetic hold as an analyst."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=True)
+        return self._post(
+            f"/transactions/{quote(txn_id, safe='')}/release",
+            body=body,
+            headers={"Authorization": bearer},
+        )
+
+    def audit_logs(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Read filtered tamper-evident audit logs with server-side analyst credentials."""
+        bearer = _resolve_server_analyst_bearer(require_analyst_role=False)
+        return self._get(
+            "/audit",
+            headers={"Authorization": bearer},
+            params=params,
         )
 
     def ingest_transaction(self, signed_payload: dict[str, Any]) -> dict[str, Any]:

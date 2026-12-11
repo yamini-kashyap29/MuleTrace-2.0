@@ -31,6 +31,8 @@ from demo_gateway.config import (
     resolve_lan_origin,
 )
 from demo_gateway.core_client import CoreApiClient, CoreApiError
+from demo_gateway.investigation.mappers import GatewayMappingError
+from demo_gateway.investigation.routes import create_investigation_router
 from demo_gateway.payment_service import (
     execute_customer_payment,
     run_security_demonstration,
@@ -207,6 +209,15 @@ def create_gateway_app(
     @app.exception_handler(CoreApiError)
     async def handle_core_error(_request: Request, exc: CoreApiError):
         return _error_json(exc.code, exc.status_code, exc.message, retryable=exc.retryable)
+
+    @app.exception_handler(GatewayMappingError)
+    async def handle_investigation_mapping_error(_request: Request, exc: GatewayMappingError):
+        return _error_json(
+            exc.code,
+            exc.status_code,
+            exc.message,
+            retryable=exc.retryable,
+        )
 
     @app.exception_handler(GatewayConfigError)
     async def handle_config_error(_request: Request, exc: GatewayConfigError):
@@ -637,6 +648,8 @@ def create_gateway_app(
             kind=body.kind,
             operation_id=body.operation_id,
         )
+
+    app.include_router(create_investigation_router(cfg, upstream))
 
     # ------------------------------------------------------------------
     # Temporary Stage 1 & Scoped React Mobile Entries
