@@ -213,7 +213,9 @@ export default function App({ demoApi = null }) {
     }).catch((error) => {
       if (!active) return;
       setOperatorStatus("required");
-      setOperatorError(error instanceof Error ? error.message : "The demo gateway could not be reached.");
+      setOperatorError(error?.status === 401
+        ? ""
+        : error instanceof Error ? error.message : "The demo gateway could not be reached.");
     });
     return () => { active = false; };
   }, [demoApi]);
@@ -329,6 +331,7 @@ export default function App({ demoApi = null }) {
   );
   const pageProps = {
     connection,
+    operatorStatus,
     events,
     payments,
     selectedPayment,
@@ -388,7 +391,15 @@ export default function App({ demoApi = null }) {
             )}
             <div className={`mt-connection status-${connection}`} role="status">
               <i />
-              {connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting" : connection === "error" ? "Connection issue" : "Gateway not connected"}
+              {operatorStatus === "required" || operatorStatus === "signing-in"
+                ? "Sign-in required"
+                : connection === "connected"
+                  ? "Connected"
+                  : connection === "connecting"
+                    ? "Connecting"
+                    : connection === "error"
+                      ? "Connection issue"
+                      : "Gateway not connected"}
             </div>
           </div>
         </header>

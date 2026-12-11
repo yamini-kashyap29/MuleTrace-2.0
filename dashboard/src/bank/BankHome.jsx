@@ -31,6 +31,7 @@ function Metric({ label, value, note, icon }) {
 
 export default function BankHome({
   connection,
+  operatorStatus,
   events,
   payments,
   selectedPayment,
@@ -69,7 +70,9 @@ export default function BankHome({
           </p>
         </div>
         <span className={`mt-badge ${connection === "connected" ? "success" : "neutral"}`}>
-          <i />{connection !== "connected" ? "Gateway unavailable" : session?.session_id ? "Demo session active" : "Gateway connected · no session"}
+          <i />{connection === "connected"
+            ? session?.session_id ? "Demo session active" : "Gateway connected · no session"
+            : operatorStatus === "required" || operatorStatus === "signing-in" ? "Sign-in required" : "Gateway unavailable"}
         </span>
       </div>
 
@@ -86,7 +89,7 @@ export default function BankHome({
             <div><p className="mt-eyebrow">SESSION ACTIVITY</p><h2>Recent transactions</h2></div>
             <button type="button" className="mt-text-button" onClick={() => onNavigate("/bank/payments")}>View all <span aria-hidden="true">→</span></button>
           </div>
-          {connection !== "connected" && <div className="mt-empty-state">Connect the shared gateway to load this session’s transaction feed.</div>}
+          {connection !== "connected" && <div className="mt-empty-state">{operatorStatus === "required" || operatorStatus === "signing-in" ? "Sign in to load this session’s transaction feed." : "Connect the shared gateway to load this session’s transaction feed."}</div>}
           {connection === "connected" && !session?.session_id && <div className="mt-empty-state">No active demo session. Pair a synthetic customer phone to begin receiving payments.</div>}
           {connection === "connected" && session?.session_id && recent.length === 0 && <div className="mt-empty-state">No payments have been received in this demo session yet.</div>}
           {recent.length > 0 && (

@@ -322,7 +322,8 @@ button.secondary-act { background: var(--panel-2); color: var(--text); border: 1
 .mt-operator-access h2 { margin: 0; }
 .mt-operator-form { display: grid; max-width: 420px; gap: 8px; }
 .mt-operator-form label { color: #435b76; font-size: 11px; font-weight: 700; }
-.mt-operator-form input { min-height: 38px; padding: 8px 10px; border: 1px solid #cbd8e5; border-radius: 7px; color: var(--mt-ink); font: inherit; }
+.mt-operator-form input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid #cbd8e5; border-radius: 7px; background: #fff; color: #162d49; font: inherit; }
+.mt-operator-form input:focus { border-color: #2278b5; outline: 3px solid rgba(34,120,181,.2); outline-offset: 1px; }
 .mt-page { display: grid; max-width: 1480px; gap: 18px; margin: 0 auto; }
 .mt-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin: 0 0 1px; }
 .mt-page-heading h1 { margin: 0; font-size: clamp(24px, 2.4vw, 32px); line-height: 1.18; letter-spacing: -.8px; }
