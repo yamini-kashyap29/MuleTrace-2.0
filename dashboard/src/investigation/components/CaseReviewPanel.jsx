@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import StatusBadge from "./StatusBadge";
 import EmptyState from "./EmptyState";
 import ErrorBanner from "./ErrorBanner";
+import ActionModal from "./ActionModal";
 import {
   mapRecommendationLevel,
   mapWorkflowState,
@@ -11,6 +12,8 @@ import { formatInrFromPaise } from "../utils/formatters";
 
 export default function CaseReviewPanel({
   caseData,
+  ledgerResult,
+  targetTxn,
   settled,
   loading,
   mutating,
@@ -19,8 +22,12 @@ export default function CaseReviewPanel({
   onEvaluate,
   onRefreshCase,
   onApprove,
+  onHold,
+  onRelease,
 }) {
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const [modalMode, setModalMode] = useState(null);
+  const [legitReason, setLegitReason] = useState("BUSINESS_PEAK");
   const isAuditor = String(userRole).toUpperCase() === "AUDITOR";
 
   if (!settled) {
@@ -167,6 +174,101 @@ export default function CaseReviewPanel({
             <p>Account Token: {caseData.account_token || "—"}</p>
             <p>Context: {caseData.data_context || "SCENARIO_REPLAY"} ({caseData.scenario_id || "—"})</p>
           </details>
+
+          {ledgerResult ? (
+            <div className="inv-card" style={{ background: "#f0fdf4", borderColor: "#bbf7d0" }}>
+              <strong>Confirmed Ledger Result</strong>
+              <dl style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "0.25rem 1rem", margin: "0.5rem 0 0", fontSize: "0.875rem" }}>
+                <dt>Status</dt>
+                <dd style={{ margin: 0 }}>{ledgerResult.status}</dd>
+                <dt>Reservation bank</dt>
+                <dd style={{ margin: 0 }}>{ledgerResult.reservation_bank || "—"}</dd>
+                <dt>Sender reserved (not recovered)</dt>
+                <dd style={{ margin: 0 }}>{formatInrFromPaise(ledgerResult.sender_reserved_paise)}</dd>
+                <dt>Destination credited</dt>
+                <dd style={{ margin: 0 }}>{formatInrFromPaise(ledgerResult.destination_credited_paise)}</dd>
+              </dl>
+            </div>
+          ) : null}
+
+          {!isAuditor && caseData.recommended_level === "RESTRICT" && caseData.workflow_state === "PENDING_ANALYST_AUTH" ? (
+            <div className="inv-card" style={{ background: "#fffbeb" }}>
+              <strong>Legitimate Business Review</strong>
+              <p className="inv-subtitle">
+                Unusual activity requires review, but does not prove fraudulent activity. The recommendation did not automatically restrict the account.
+              </p>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.5rem" }}>
+                <select
+                  aria-label="Legitimate activity reason"
+                  value={legitReason}
+                  onChange={(e) => setLegitReason(e.target.value)}
+                  className="inv-btn"
+                >
+                  <option value="BUSINESS_PEAK">BUSINESS_PEAK</option>
+                  <option value="VERIFIED_LEGITIMATE_ACTIVITY">VERIFIED_LEGITIMATE_ACTIVITY</option>
+                </select>
+                <button
+                  type="button"
+                  className="inv-btn"
+                  disabled={mutating}
+                  onClick={() =>
+                    onApprove({
+                      caseId: caseData.case_id,
+                      decision: "RELEASE",
+                      reasonCode: legitReason,
+                      expectedVersion: caseData.version,
+                    })
+                  }
+                >
+                  Verify legitimate &amp; release
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {!isAuditor && targetTxn && caseData.workflow_state === "APPROVED" ? (
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              <button type="button" className="inv-btn" disabled={mutating} onClick={() => setModalMode("HOLD")}>
+                Place transaction hold
+              </button>
+            </div>
+          ) : null}
+
+          {!isAuditor && ledgerResult?.status === "HELD" ? (
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              <button type="button" className="inv-btn" disabled={mutating} onClick={() => setModalMode("RELEASE")}>
+                Release held transaction
+              </button>
+            </div>
+          ) : null}
+
+          <ActionModal
+            mode={modalMode}
+            caseId={caseData.case_id}
+            targetTxn={targetTxn}
+            reasonCode={modalMode === "HOLD" ? "RAPID_FORWARDING" : "VERIFIED_LEGITIMATE_ACTIVITY"}
+            mutating={mutating}
+            onCancel={() => setModalMode(null)}
+            onConfirm={async () => {
+              const mode = modalMode;
+              setModalMode(null);
+              if (mode === "HOLD") {
+                await onHold({
+                  txnId: targetTxn.txn_id,
+                  caseId: caseData.case_id,
+                  expectedVersion: caseData.version,
+                  reasonCode: "RAPID_FORWARDING",
+                });
+              } else if (mode === "RELEASE") {
+                await onRelease({
+                  txnId: ledgerResult?.txn_id || targetTxn?.txn_id,
+                  caseId: caseData.case_id,
+                  expectedVersion: caseData.version,
+                  reasonCode: "VERIFIED_LEGITIMATE_ACTIVITY",
+                });
+              }
+            }}
+          />
         </>
       )}
     </div>

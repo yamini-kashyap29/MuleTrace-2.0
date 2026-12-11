@@ -234,7 +234,9 @@ def build_hold_body(
     case_id: str,
     expected_version: int,
     reason_code: str,
-    ttl_sec: int,
+    ttl_sec: int = 3600,
+    data_context: str = "SCENARIO_REPLAY",
+    scenario_id: str | None = None,
     synthetic_confirmation: bool,
 ) -> dict[str, Any]:
     if synthetic_confirmation is not True:
@@ -243,14 +245,27 @@ def build_hold_body(
             message="Explicit operator confirmation is required.",
             status_code=400,
         )
-    return {
+    ttl = int(ttl_sec)
+    if ttl < 60 or ttl > 86400:
+        raise GatewayMappingError(
+            code="UNSUPPORTED_TTL",
+            message="ttl_sec must be between 60 and 86400 seconds.",
+            status_code=400,
+        )
+    if scenario_id is not None:
+        validate_scenario_id(scenario_id)
+    body: dict[str, Any] = {
         "operation_id": validate_uuid(operation_id, "operation_id"),
         "case_id": str(case_id),
         "expected_version": int(expected_version),
         "reason_code": str(reason_code),
-        "ttl_sec": int(ttl_sec),
+        "ttl_sec": ttl,
+        "data_context": str(data_context),
         "synthetic_confirmation": True,
     }
+    if scenario_id is not None:
+        body["scenario_id"] = scenario_id
+    return body
 
 
 def build_release_body(
@@ -259,6 +274,8 @@ def build_release_body(
     case_id: str,
     expected_version: int,
     reason_code: str,
+    data_context: str = "SCENARIO_REPLAY",
+    scenario_id: str | None = None,
     synthetic_confirmation: bool,
 ) -> dict[str, Any]:
     if synthetic_confirmation is not True:
@@ -267,13 +284,39 @@ def build_release_body(
             message="Explicit operator confirmation is required.",
             status_code=400,
         )
-    return {
+    if scenario_id is not None:
+        validate_scenario_id(scenario_id)
+    body: dict[str, Any] = {
         "operation_id": validate_uuid(operation_id, "operation_id"),
         "case_id": str(case_id),
         "expected_version": int(expected_version),
         "reason_code": str(reason_code),
+        "data_context": str(data_context),
         "synthetic_confirmation": True,
     }
+    if scenario_id is not None:
+        body["scenario_id"] = scenario_id
+    return body
+
+
+def derive_eligible_hold_target(
+    status_response: Mapping[str, Any],
+    case_data: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
+    """Derive the eligible outgoing pending transaction for case-bound hold."""
+    seed_txn_id = status_response.get("seed_txn_id")
+    target_account = case_data.get("account_token")
+    events = status_response.get("events_processed") or []
+    for ev in events:
+        txn_id = ev.get("txn_id")
+        if not txn_id or txn_id == seed_txn_id:
+            continue
+        if target_account and ev.get("src_account_token") != target_account:
+            continue
+        status_upper = str(ev.get("status", "")).upper()
+        if status_upper in {"PENDING", "VALIDATED_PENDING_PROCESSING"}:
+            return ev
+    return None
 
 
 def build_audit_query(

@@ -7,6 +7,7 @@ import { generateOperationId } from "./useScenarioReplay";
  */
 export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) {
   const [caseData, setCaseData] = useState(null);
+  const [ledgerResult, setLedgerResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [error, setError] = useState(null);
@@ -15,6 +16,7 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
 
   useEffect(() => {
     setCaseData(null);
+    setLedgerResult(null);
     setError(null);
     setPendingEvalOpId(null);
   }, [scenarioId, sessionId, generation]);
@@ -108,8 +110,84 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
     [apiClient, scenarioId, refreshCase]
   );
 
+  const holdTransaction = useCallback(
+    async ({ txnId, caseId, expectedVersion, reasonCode, ttlSec = 3600 }) => {
+      if (!apiClient || !txnId || !caseId || inFlightRef.current) return null;
+      inFlightRef.current = true;
+      setMutating(true);
+      setError(null);
+      const opId = generateOperationId();
+      try {
+        const res = await apiClient.holdTransaction(caseId, {
+          txn_id: txnId,
+          case_id: caseId,
+          expected_version: expectedVersion,
+          operation_id: opId,
+          reason_code: reasonCode,
+          ttl_sec: ttlSec,
+          data_context: "SCENARIO_REPLAY",
+          scenario_id: scenarioId,
+          synthetic_confirmation: true,
+        });
+        if (res?.case) setCaseData(res.case);
+        if (res?.ledger_result) setLedgerResult(res.ledger_result);
+        return res;
+      } catch (err) {
+        if (err?.status === 409) await refreshCase(caseId);
+        setError({
+          code: err?.code || "HOLD_FAILED",
+          message: err?.message || "Unable to place transaction hold.",
+          retryable: err?.retryable ?? false,
+        });
+        return null;
+      } finally {
+        inFlightRef.current = false;
+        setMutating(false);
+      }
+    },
+    [apiClient, scenarioId, refreshCase]
+  );
+
+  const releaseTransaction = useCallback(
+    async ({ txnId, caseId, expectedVersion, reasonCode }) => {
+      if (!apiClient || !txnId || !caseId || inFlightRef.current) return null;
+      inFlightRef.current = true;
+      setMutating(true);
+      setError(null);
+      const opId = generateOperationId();
+      try {
+        const res = await apiClient.releaseTransaction(caseId, {
+          txn_id: txnId,
+          case_id: caseId,
+          expected_version: expectedVersion,
+          operation_id: opId,
+          reason_code: reasonCode,
+          data_context: "SCENARIO_REPLAY",
+          scenario_id: scenarioId,
+          synthetic_confirmation: true,
+        });
+        if (res?.case) setCaseData(res.case);
+        if (res?.ledger_result) setLedgerResult(res.ledger_result);
+        return res;
+      } catch (err) {
+        if (err?.status === 409) await refreshCase(caseId);
+        setError({
+          code: err?.code || "RELEASE_FAILED",
+          message: err?.message || "Unable to release transaction.",
+          retryable: err?.retryable ?? false,
+        });
+        return null;
+      } finally {
+        inFlightRef.current = false;
+        setMutating(false);
+      }
+    },
+    [apiClient, scenarioId, refreshCase]
+  );
+
   return {
     caseData,
+    ledgerResult,
     loading,
     mutating,
     error,
@@ -117,5 +195,7 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
     evaluateCase,
     refreshCase,
     submitDecision,
+    holdTransaction,
+    releaseTransaction,
   };
 }

@@ -107,6 +107,16 @@ export default function InvestigationPage({
             />
             <CaseReviewPanel
               caseData={caseReview.caseData}
+              ledgerResult={caseReview.ledgerResult}
+              targetTxn={
+                (replay.status?.events_processed || []).find(
+                  (ev) =>
+                    ev.txn_id !== replay.status?.seed_txn_id &&
+                    ["PENDING", "VALIDATED_PENDING_PROCESSING"].includes(
+                      String(ev.status || "").toUpperCase()
+                    )
+                ) || null
+              }
               settled={trace.settled}
               loading={caseReview.loading}
               mutating={caseReview.mutating}
@@ -115,6 +125,8 @@ export default function InvestigationPage({
               onEvaluate={caseReview.evaluateCase}
               onRefreshCase={caseReview.refreshCase}
               onApprove={caseReview.submitDecision}
+              onHold={caseReview.holdTransaction}
+              onRelease={caseReview.releaseTransaction}
             />
             {trace.settled && hops.length > 0 ? (
               <>
