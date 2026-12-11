@@ -74,6 +74,12 @@ export default function InvestigationPage({
         onRetry={replay.pendingRetryOp ? replay.executeStep : replay.refreshStatus}
       />
 
+      {selectedPaymentId ? (
+        <div className="inv-empty" role="status">
+          <strong>Primary payment selected ({selectedPaymentId}):</strong> Settled fund tracing is unavailable for pending primary mobile payments. The live synthetic scenarios below are separate demonstrations and are not attached to this payment.
+        </div>
+      ) : null}
+
       {!gatewayAvailable ? (
         <EmptyState
           title="Demo gateway client not connected"
