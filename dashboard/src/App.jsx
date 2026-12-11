@@ -4,6 +4,7 @@ import AlertsPage from "./bank/AlertsPage.jsx";
 import BankHome from "./bank/BankHome.jsx";
 import PaymentsPage from "./bank/PaymentsPage.jsx";
 import SecurityChecks from "./bank/SecurityChecks.jsx";
+import { InvestigationPage, AuditPage } from "./investigation/index.js";
 
 const NAV_ITEMS = [
   { path: "/bank", label: "Overview", icon: "home" },
@@ -235,6 +236,7 @@ export default function App({ demoApi = null }) {
     demoApi,
   };
   const activeItem = NAV_ITEMS.find((item) => item.path === route) || NAV_ITEMS[0];
+  const activeDemoApi = connection === "connected" ? demoApi : null;
 
   function navigate(path) {
     window.location.hash = path;
@@ -295,14 +297,20 @@ export default function App({ demoApi = null }) {
           {route === "/bank/alerts" && <AlertsPage {...pageProps} />}
           {route === "/bank/analytics" && <AnalyticsPage />}
           {route === "/bank/investigate" && (
-            <IntegrationRoute title="Investigation" owner="Investigation workspace integration">
-              Open an investigation from its matching scenario or case. Pending live payments are not presented as settled traces.
-            </IntegrationRoute>
+            <InvestigationPage
+              sessionId={workspace?.session?.session_id || null}
+              selectedPaymentId={selectedPaymentId || null}
+              apiClient={activeDemoApi}
+            />
           )}
           {route === "/bank/audit" && (
-            <IntegrationRoute title="Audit" owner="Audit page integration">
-              Audit records will be shown in their matching payment or scenario context. The audit chain is tamper-evident, not immutable.
-            </IntegrationRoute>
+            <AuditPage
+              sessionId={workspace?.session?.session_id || null}
+              selectedPaymentId={selectedPaymentId || null}
+              dataContext="SCENARIO_REPLAY"
+              scenarioId={null}
+              apiClient={activeDemoApi}
+            />
           )}
 
           {route === "/bank" && <SecurityChecks demoApi={demoApi} />}
