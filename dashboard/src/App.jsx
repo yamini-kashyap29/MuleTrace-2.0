@@ -198,16 +198,20 @@ export default function App({ demoApi = null }) {
   }, []);
 
   useEffect(() => {
-    if (!demoApi || typeof demoApi.bankSummary !== "function") {
+    if (!demoApi || typeof demoApi.getSession !== "function") {
       setOperatorStatus("required");
       setOperatorError("The shared demo gateway client is unavailable.");
       setWorkspace(null);
       return undefined;
     }
     let active = true;
-    demoApi.bankSummary().then((bankSummary) => {
+    demoApi.getSession().then((session) => {
       if (!active) return;
-      setWorkspace((current) => ({ ...current, bankSummary }));
+      if (session?.role !== "operator") {
+        setOperatorStatus("required");
+        setOperatorError("");
+        return;
+      }
       setOperatorStatus("authenticated");
       setOperatorError("");
     }).catch((error) => {
@@ -294,9 +298,8 @@ export default function App({ demoApi = null }) {
     setOperatorError("");
     try {
       await demoApi.operatorLogin(operatorToken);
-      const bankSummary = await demoApi.bankSummary();
-      setWorkspace((current) => ({ ...current, bankSummary }));
       setOperatorStatus("authenticated");
+      setOperatorError("");
     } catch (error) {
       setOperatorStatus("required");
       setOperatorError(error instanceof Error ? error.message : "Operator sign-in failed.");
