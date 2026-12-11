@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MuleTrace 2.0 · Stage 1 Pairing Test Harness</title>
+  <style>
+    :root {
+      --bg: #0f1216;
+      --panel: #171b21;
+      --panel-2: #1e242c;
+      --line: #2a323c;
+      --text: #e6edf3;
+      --muted: #8b98a8;
+      --accent: #5aa9e6;
+      --ok: #4fa87a;
+      --warn: #e08c3a;
+      --err: #e5534b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 16px; }
+    .banner {
+      background: #1d2633;
+      border: 1px solid #355070;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      color: #bfd7ea;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 18px; margin: 0 0 6px; }
+    h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    button {
+      background: var(--accent);
+      color: #09131c;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    button.secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+    button.danger { background: var(--err); color: #fff; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .qr-box {
+      background: #ffffff;
+      padding: 12px;
+      border-radius: 10px;
+      display: inline-block;
+      margin: 8px 0;
+    }
+    .status {
+      padding: 10px 12px;
+      border-radius: 8px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .status.ok { background: rgba(79, 168, 122, 0.16); border: 1px solid var(--ok); color: #a7e4c1; }
+    .status.warn { background: rgba(224, 140, 58, 0.16); border: 1px solid var(--warn); color: #f6c38d; }
+    .status.err { background: rgba(229, 83, 75, 0.16); border: 1px solid var(--err); color: #f8b4b0; }
+    .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; word-break: break-all; font-size: 12px; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+    }
+    @media (max-width: 480px) {
+      .wrap { padding: 12px; }
+      button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner">
+    <strong>Temporary Stage 1 Pairing Test Interface</strong> · Synthetic Demo Only ·
+    Do not use real UPI, banking passwords, or public Wi-Fi.
+    This scoped entry point verifies QR pairing, role isolation, and session polling before final shell integration.
+  </div>
+
+  <div id="view-root"></div>
+</div>
+
+<script>
+(function () {
+  const API = "/demo/v1";
+  const root = document.getElementById("view-root");
+  const isLoopback = ["127.0.0.1", "localhost", "::1"].includes(window.location.hostname);
+  let pollTimer = null;
+  let eventCursor = 0;
+  let eventsList = [];
+
+  function esc(str) {
+    const d = document.createElement("div");
+    d.textContent = str == null ? "" : String(str);
+    return d.innerHTML;
+  }
+
+  function stripCodeFromUrl() {
+    if (window.location.hash.includes("code=")) {
+      window.history.replaceState(null, "", window.location.pathname + "#/pair");
+    }
+  }
+
+  function extractPairCodeFromHash() {
+    const hash = window.location.hash || "";
+    const qIdx = hash.indexOf("?");
+    if (qIdx === -1) return null;
+    const params = new URLSearchParams(hash.slice(qIdx + 1));
+    return params.get("code");
+  }
+
+  async function apiFetch(path, { method = "GET", body, actorHint } = {}) {
+    const headers = { "X-Requested-With": "MuleTraceDemo" };
+    if (actorHint) headers["X-Demo-Actor"] = actorHint;
+    const opts = { method, headers, credentials: "same-origin" };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(API + path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.message || `HTTP ${res.status}`);
+      err.code = data.code || `HTTP_${res.status}`;
+      err.status = res.status;
+      const ra = res.headers.get("retry-after");
+      if (ra) {
+        const parsed = Number(ra);
+        if (Number.isFinite(parsed) && parsed > 0) err.retryAfterMs = parsed * 1000;
+      }
+      throw err;
+    }
+    return data;
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startPolling(actorHint, renderStatus) {
+    stopPolling();
+    let inFlight = false;
+    let backoffMs = 1800;
+
+    async function tick() {
+      if (document.hidden || inFlight) {
+        pollTimer = setTimeout(tick, 1800);
+        return;
+      }
+      inFlight = true;
+      try {
+        const evData = await apiFetch(`/events?after=${eventCursor}`, { actorHint });
+        let sess = null;
+        let payData = null;
+        const incoming = Array.isArray(evData.events) ? evData.events : [];
+        if (incoming.length) {
+          const seen = new Set(eventsList.map((e) => `${e.session_id}:${e.seq}`));
+          for (const ev of incoming) {
+            const key = `${ev.session_id}:${ev.seq}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              eventsList.push(ev);
+            }
+          }
+          [sess, payData] = await Promise.all([
+            apiFetch("/session", { actorHint }),
+            apiFetch("/payments", { actorHint }),
+          ]);
+        }
+        if (typeof evData.cursor === "number") {
+          eventCursor = Math.max(eventCursor, evData.cursor);
+        }
+        backoffMs = 1800;
+        if (incoming.length) {
+          renderStatus(null, sess, payData);
+        }
+        pollTimer = setTimeout(tick, 1800);
+      } catch (err) {
+        if (err.status === 401 || err.status === 404) {
+          stopPolling();
+          renderStatus(err, null, null);
+          return;
+        }
+        backoffMs = Math.min(12000, Math.max(err.retryAfterMs || 0, backoffMs * 2));
+        renderStatus(err, null, null);
+        pollTimer = setTimeout(tick, backoffMs);
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    pollTimer = setTimeout(tick, 1800);
+  }
+
+  async function renderMobileMode(initialCode) {
+    let statusBox = { kind: "warn", text: "Waiting to pair phone with laptop session..." };
+    let sessionState = null;
+    let paymentsState = { payments: [] };
+
+    function paint() {
+      const persona = sessionState && sessionState.active_persona;
+      root.innerHTML = `
+        <div class="card">
+          <h1>MulePay · Mobile Pairing (Stage 1)</h1>
+          <div class="pill">Customer View · Synthetic Demo</div>
+          <div class="status ${esc(statusBox.kind)}">${esc(statusBox.text)}</div>
+          ${!sessionState ? `
+            <div style="margin-top:12px;">
+              <label for="manual-code">One-time pairing code</label>
+              <input id="manual-code" type="text" autocomplete="off" placeholder="Enter pairing code from laptop" />
+              <button id="pair-btn">Connect Phone</button>
+            </div>
+          ` : `
+            <div style="margin-top:12px;">
+              <p><strong>Session:</strong> <span class="mono">${esc(sessionState.session_id)}</span></p>
+              <p><strong>Active Synthetic Payer:</strong> ${esc(persona ? persona.display_name : "—")}</p>
+              <p><strong>Allowed Recipients:</strong> ${(sessionState.recipients || []).map(r => `<span class="pill">${esc(r.display_name)}</span>`).join(" ")}</p>
+              <p><strong>Payments in Session:</strong> ${esc(String(paymentsState.count ?? 0))} (Stage 1 foundation — payment submission enabled in Stage 2)</p>
+              <p><strong>Synced Events:</strong> ${esc(String(eventsList.length))} · Cursor #${esc(String(eventCursor))}</p>
+            </div>
+          `}
+        </div>
+      `;
+      const btn = document.getElementById("pair-btn");
+      if (btn) {
+        btn.onclick = () => redeem(document.getElementById("manual-code").value.trim());
+      }
+    }
+
+    async function redeem(code) {
+      if (!code) {
+        statusBox = { kind: "err", text: "Please enter a valid pairing code." };
+        paint();
+        return;
+      }
+      statusBox = { kind: "warn", text: "Verifying one-time pairing code..." };
+      paint();
+      try {
+        await apiFetch("/pair", { method: "POST", body: { code }, actorHint: "customer" });
+        stripCodeFromUrl();
+        sessionState = await apiFetch("/session", { actorHint: "customer" });
+        paymentsState = await apiFetch("/payments", { actorHint: "customer" });
+        statusBox = { kind: "ok", text: "Phone paired! Scoped synthetic session is active and polling every 1.5s." };
+        paint();
+        startPolling("customer", (err, sess, pays) => {
+          if (err) {
+            statusBox = { kind: "err", text: `${err.code}: ${err.message}` };
+            if (err.status === 401 || err.status === 404) sessionState = null;
+          } else {
+            sessionState = sess;
+            paymentsState = pays;
+          }
+          paint();
+        });
+      } catch (err) {
+        stripCodeFromUrl();
+        statusBox = { kind: "err", text: `${err.code || "ERROR"}: ${err.message}` };
+        paint();
+      }
+    }
+
+    paint();
+    if (initialCode) {
+      await redeem(initialCode);
+    } else {
+      try {
+        sessionState = await apiFetch("/session", { actorHint: "customer" });
+        paymentsState = await apiFetch("/payments", { actorHint: "customer" });
+        statusBox = { kind: "ok", text: "Reconnected to active paired session." };
+        paint();
+        startPolling("customer", (err, sess, pays) => {
+          if (err) {
+            statusBox = { kind: "err", text: `${err.code}: ${err.message}` };
+            if (err.status === 401 || err.status === 404) sessionState = null;
+          } else {
+            sessionState = sess;
+            paymentsState = pays;
+          }
+          paint();
+        });
+      } catch (_) {
+        // Not paired yet; keep pairing form visible
+      }
+    }
+  }
+
+  async function renderOperatorMode() {
+    let loggedIn = false;
+    let sessionData = null;
+    let currentSession = null;
+    let paymentsData = { count: 0 };
+    let notice = null;
+
+    async function refreshOperatorState() {
+      try {
+        currentSession = await apiFetch("/session", { actorHint: "operator" });
+        paymentsData = await apiFetch("/payments", { actorHint: "operator" });
+        loggedIn = true;
+      } catch (err) {
+        if (err.status === 401) {
+          loggedIn = false;
+          currentSession = null;
+        }
+      }
+      paint();
+    }
+
+    function paint() {
+      root.innerHTML = `
+        <div class="card">
+          <h1>Operator QR Pairing Console (Stage 1)</h1>
+          <div class="pill">Loopback Operator Only</div>
+          ${notice ? `<div class="status ${esc(notice.kind)}">${esc(notice.text)}</div>` : ""}
+          ${!loggedIn ? `
+            <div style="margin-top:12px;">
+              <label for="op-token">Demo Operator Token (MULETRACE_DEMO_OPERATOR_TOKEN)</label>
+              <input id="op-token" type="password" autocomplete="off" placeholder="Enter configured gateway operator token" />
+              <button id="login-btn">Sign In as Operator</button>
+            </div>
+          ` : `
+            <div class="row" style="margin-top:12px;">
+              <select id="persona-select" style="max-width:320px;margin:0;">
+                <option value="payer_hdfc_scored">Meera Kapoor · HDFC (Scored History)</option>
+                <option value="payer_pytm_scored">Kabir Joshi · PYTM (Scored History)</option>
+                <option value="payer_sbin_review">Vikram Rao · SBIN (Scored Profile)</option>
+                <option value="payer_hdfc_01">Aarav Mehta · HDFC (Starter / Low History)</option>
+                <option value="payer_pytm_01">Priya Nair · PYTM (Starter / Low History)</option>
+              </select>
+              <button id="create-btn">Create Pairing QR</button>
+              <button id="reset-btn" class="danger">Reset Session</button>
+              <button id="logout-btn" class="secondary">Sign Out</button>
+            </div>
+            ${sessionData ? `
+              <div style="margin-top:14px;">
+                <div class="qr-box">${sessionData.pairing_qr_svg}</div>
+                <p><strong>Manual Pairing URL (LAN Phone):</strong> <span class="mono">${esc(sessionData.pairing_url)}</span></p>
+                <p><strong>Laptop Mobile Simulator URL:</strong> <a class="mono" style="color:var(--accent);" href="/mobile/#/pair?code=${encodeURIComponent(sessionData.pairing_code)}" target="_blank" rel="noopener">http://127.0.0.1:8001/mobile/#/pair?code=${esc(sessionData.pairing_code)}</a></p>
+                <p><strong>One-Time Code:</strong> <span class="mono">${esc(sessionData.pairing_code)}</span> · Expires ${esc(sessionData.pair_expires_at)}</p>
+                ${sessionData.private_network_warning ? `<div class="status warn">${esc(sessionData.private_network_warning)}</div>` : ""}
+              </div>
+            ` : ""}
+            <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">
+              <h2>Live Session Monitor</h2>
+              <p><strong>Session ID:</strong> <span class="mono">${esc(currentSession && currentSession.session_id ? currentSession.session_id : "None")}</span></p>
+              <p><strong>Payments:</strong> ${esc(String(paymentsData.count ?? 0))} · <strong>Events:</strong> ${esc(String(eventsList.length))} (cursor #${esc(String(eventCursor))})</p>
+            </div>
+          `}
+        </div>
+      `;
+
+      const loginBtn = document.getElementById("login-btn");
+      if (loginBtn) {
+        loginBtn.onclick = async () => {
+          const token = document.getElementById("op-token").value;
+          try {
+            await apiFetch("/operator/login", { method: "POST", body: { operator_token: token }, actorHint: "operator" });
+            notice = { kind: "ok", text: "Operator authenticated on loopback." };
+            await refreshOperatorState();
+            startPolling("operator", (err, sess, pays) => {
+              if (!err) {
+                currentSession = sess;
+                paymentsData = pays;
+                paint();
+              }
+            });
+          } catch (err) {
+            notice = { kind: "err", text: `${err.code}: ${err.message}` };
+            paint();
+          }
+        };
+      }
+
+      const createBtn = document.getElementById("create-btn");
+      if (createBtn) {
+        createBtn.onclick = async () => {
+          const personaId = document.getElementById("persona-select").value;
+          try {
+            eventCursor = 0;
+            eventsList = [];
+            sessionData = await apiFetch("/sessions", {
+              method: "POST",
+              body: { persona_id: personaId },
+              actorHint: "operator",
+            });
+            notice = { kind: "ok", text: "New isolated pairing session and one-time QR created." };
+            await refreshOperatorState();
+            startPolling("operator", (err, sess, pays) => {
+              if (!err) {
+                currentSession = sess;
+                paymentsData = pays;
+                paint();
+              }
+            });
+          } catch (err) {
+            notice = { kind: "err", text: `${err.code}: ${err.message}` };
+            paint();
+          }
+        };
+      }
+
+      const resetBtn = document.getElementById("reset-btn");
+      if (resetBtn) {
+        resetBtn.onclick = async () => {
+          try {
+            await apiFetch("/sessions/reset", { method: "POST", body: {}, actorHint: "operator" });
+            sessionData = null;
+            eventCursor = 0;
+            eventsList = [];
+            notice = { kind: "warn", text: "Active demo session terminated and customer grants revoked." };
+            await refreshOperatorState();
+          } catch (err) {
+            notice = { kind: "err", text: `${err.code}: ${err.message}` };
+            paint();
+          }
+        };
+      }
+
+      const logoutBtn = document.getElementById("logout-btn");
+      if (logoutBtn) {
+        logoutBtn.onclick = async () => {
+          stopPolling();
+          await apiFetch("/operator/logout", { method: "POST", body: {}, actorHint: "operator" });
+          loggedIn = false;
+          sessionData = null;
+          currentSession = null;
+          notice = null;
+          paint();
+        };
+      }
+    }
+
+    await refreshOperatorState();
+    if (loggedIn) {
+      startPolling("operator", (err, sess, pays) => {
+        if (!err) {
+          currentSession = sess;
+          paymentsData = pays;
+          paint();
+        }
+      });
+    }
+  }
+
+  const hashCode = extractPairCodeFromHash();
+  const forceMobile = window.location.hash.startsWith("#/pair") || window.location.hash.startsWith("#/pay") || !isLoopback;
+  if (forceMobile || hashCode) {
+    renderMobileMode(hashCode);
+  } else {
+    renderOperatorMode();
+  }
+})();
+</script>
+</body>
+</html>
