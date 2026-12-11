@@ -20,7 +20,11 @@ export function useInvestigationSession({ sessionId, apiClient }) {
     setError(null);
     try {
       const res = await apiClient.getEvents({ sessionId, after: cursor });
-      const incoming = Array.isArray(res?.events) ? res.events : [];
+      const incoming = Array.isArray(res?.events)
+        ? res.events
+        : Array.isArray(res?.items)
+          ? res.items
+          : [];
       if (incoming.length > 0) {
         setEvents((prev) => mergeDeduplicatedEvents(prev, incoming));
         const maxSeq = Math.max(...incoming.map((e) => e.seq ?? 0));

@@ -54,6 +54,14 @@ export function useCaseReview({ scenarioId, sessionId, generation, apiClient }) 
   const refreshCase = useCallback(
     async (caseId) => {
       if (!apiClient || !caseId) return null;
+      if (typeof apiClient.getCase !== "function") {
+        setError({
+          code: "CASE_READ_UNAVAILABLE",
+          message: "The shared demo gateway does not publish a supported case-read route.",
+          retryable: false,
+        });
+        return null;
+      }
       setLoading(true);
       setError(null);
       try {
