@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
+import { api } from "../api.js";
 
 const AXIS = { stroke: "#8b98a8", fontSize: 11 };
 const TIP = {
@@ -23,6 +24,20 @@ const fmt = (n) => (n == null ? "-" : n.toLocaleString());
 
 export default function Overview({ data }) {
   const { meta, results, cleaning, federated, counts } = data;
+  const [benchmark, setBenchmark] = useState(null);
+  const [benchErr, setBenchErr] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api.benchmarks()
+      .then((payload) => {
+        if (active) setBenchmark(payload);
+      })
+      .catch((error) => {
+        if (active) setBenchErr(String(error));
+      });
+    return () => { active = false; };
+  }, []);
 
   const headline = results.filter((r) =>
     ["siloed (no sharing)", "MuleNet (federated)", "typology rule only", "centralised (pooled)"].includes(r.model)
@@ -105,34 +120,109 @@ export default function Overview({ data }) {
           </div>
         </div>
 
-        <div className="card">
-          <h3>Full results</h3>
+      <div className="card">
+        <h3>Full results · Historical pipeline baseline ({meta.generated_at})</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>model</th>
+              <th className="num">PR-AUC</th>
+              <th className="num">R@1%FPR</th>
+              <th className="num">P@5%</th>
+              <th className="num">F1</th>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map((r) => (
+              <tr key={r.model} style={{ cursor: "default" }}>
+                <td className={r.model.startsWith("MuleNet") ? "" : "muted"}>{r.model}</td>
+                <td className="num">{r.pr_auc?.toFixed(4)}</td>
+                <td className="num">{r["recall@1%fpr"]?.toFixed(4)}</td>
+                <td className="num">{r["precision@5%"]?.toFixed(4)}</td>
+                <td className="num">{r.best_f1?.toFixed(4)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div className="card">
+      <div className="trace-heading">
+        <div>
+          <h3>Track B chronological benchmark</h3>
+          <span className="muted">
+            Ring-disjoint chronological split on synthetic cohorts · separate from {meta.generated_at} full-graph baseline
+          </span>
+        </div>
+        {benchmark?.protocol?.fedavg_training_status && (
+          <span className="muted">
+            FedAvg status: {benchmark.protocol.fedavg_training_status} ({benchmark.protocol.fedavg_rounds_completed ?? 0}/
+            {benchmark.protocol.fedavg_rounds_requested ?? 0} rounds)
+          </span>
+        )}
+      </div>
+      {benchErr && <div className="err">{benchErr}</div>}
+      {!benchErr && !benchmark && <div className="muted">Loading benchmark report…</div>}
+      {benchmark && (
+        <>
           <table>
             <thead>
               <tr>
-                <th>model</th>
+                <th>Model</th>
                 <th className="num">PR-AUC</th>
                 <th className="num">R@1%FPR</th>
                 <th className="num">P@5%</th>
-                <th className="num">F1</th>
+                <th className="num">R@5%</th>
+                <th className="num">FPR@5%</th>
+                <th className="num">Ring R@5%</th>
+                <th className="num">High-Act FP</th>
+                <th className="num">Latency (ms/acct)</th>
               </tr>
             </thead>
             <tbody>
-              {results.map((r) => (
-                <tr key={r.model} style={{ cursor: "default" }}>
-                  <td className={r.model.startsWith("MuleNet") ? "" : "muted"}>{r.model}</td>
-                  <td className="num">{r.pr_auc?.toFixed(4)}</td>
-                  <td className="num">{r["recall@1%fpr"]?.toFixed(4)}</td>
-                  <td className="num">{r["precision@5%"]?.toFixed(4)}</td>
-                  <td className="num">{r.best_f1?.toFixed(4)}</td>
+              {(benchmark.results || []).map((row) => (
+                <tr key={row.model} style={{ cursor: "default" }}>
+                  <td>{row.name || row.model}</td>
+                  <td className="num">{row.pr_auc?.toFixed(4) ?? "-"}</td>
+                  <td className="num">{row["recall@1%fpr"]?.toFixed(4) ?? "-"}</td>
+                  <td className="num">{row["precision@5%"]?.toFixed(4) ?? "-"}</td>
+                  <td className="num">{row["recall@5%"]?.toFixed(4) ?? "-"}</td>
+                  <td className="num">{row["false_positive_rate@5%"]?.toFixed(4) ?? "-"}</td>
+                  <td className="num">{row["ring_recall@5%"]?.toFixed(4) ?? "-"}</td>
+                  <td className="num">
+                    {row.legitimate_high_activity
+                      ? `${row.legitimate_high_activity.false_positives}/${row.legitimate_high_activity.eligible_accounts}`
+                      : "-"}
+                  </td>
+                  <td className="num">{row.latency?.milliseconds_per_test_account?.toFixed(2) ?? "-"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      </div>
+          <div className="kv" style={{ marginTop: 10 }}>
+            <span className="k">Split sizes (train / val / test)</span>
+            <span className="v">
+              {benchmark.split_sizes?.train ?? "-"} / {benchmark.split_sizes?.validation ?? "-"} / {benchmark.split_sizes?.test ?? "-"}
+            </span>
+            <span className="k">FedAvg rounds / updates / params</span>
+            <span className="v">
+              {benchmark.protocol?.fedavg_rounds_completed ?? 0} of {benchmark.protocol?.fedavg_rounds_requested ?? 0} ·{" "}
+              {benchmark.protocol?.fedavg_client_updates ?? 0} updates ·{" "}
+              {fmt(benchmark.protocol?.fedavg_model_parameters)} params ({benchmark.protocol?.fedavg_records_exchanged ?? 0} customer records shared)
+            </span>
+            <span className="k">Funds intercepted %</span>
+            <span className="v">
+              {benchmark.funds_intercepted_pct == null
+                ? `Not measured — ${benchmark.funds_interception_note}`
+                : `${benchmark.funds_intercepted_pct}%`}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
 
-      <div className="card">
+    <div className="card">
         <h3>Ring level</h3>
         <div className="grid c4">
           <div><div className="stat"><div className="v">{(meta.ring_recall.ring_recall * 100).toFixed(0)}%</div><div className="l">planted rings surfaced</div></div></div>

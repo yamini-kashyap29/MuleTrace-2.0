@@ -2,9 +2,9 @@
   "protocol": {
     "synthetic_only": true,
     "cutoffs_unix_seconds": {
-      "train": 1739530711,
-      "validation": 1739552434,
-      "test": 1739577053
+      "train": 1743417600,
+      "validation": 1743439247,
+      "test": 1743465590
     },
     "features_use_only_events_at_or_before_each_partition_cutoff": true,
     "feature_space_and_rule_thresholds_fit_on_training_partition_only": true,
@@ -12,132 +12,146 @@
     "test_labels_used_for_training_or_weight_selection": false,
     "graph_evaluation": "GraphSAGE is trained on training-cutoff graph and evaluated on bank-local graphs at validation/test cutoffs.",
     "hybrid_weights": {
-      "local_xgb": 0.65,
-      "graph": 0.25,
-      "propagated": 0.1
+      "local_xgb": 0.5,
+      "graph": 0.5,
+      "propagated": 0.0
     },
-    "hybrid_validation_pr_auc": 0.4469678187184662,
+    "hybrid_validation_pr_auc": 0.7339062476879491,
     "hybrid_scaling": "Each evidence source is percentile-ranked within bank; available source weights are renormalized.",
     "rank_scores_are_calibrated_probabilities": false,
     "alert_budget": 0.05,
     "high_activity_definition": "Test legitimate accounts with ft_total at or above the training-cohort 95th percentile.",
+    "fedavg_rounds_requested": 6,
+    "fedavg_rounds_completed": 6,
+    "fedavg_clients_per_round": [
+      4,
+      4,
+      4,
+      4,
+      4,
+      4
+    ],
+    "fedavg_client_updates": 24,
+    "fedavg_model_parameters": 17493,
     "fedavg_records_exchanged": 0,
+    "fedavg_training_status": "COMPLETED",
+    "fedavg_communication_note": "Simulated in-process FedAvg weight aggregation; zero raw customer records shared.",
     "fund_interception": null,
     "fund_interception_note": "Not measured; the fund-tracing track is not integrated into this benchmark."
   },
   "split_sizes": {
-    "train": 1200,
-    "validation": 300,
-    "test": 500
+    "train": 3600,
+    "validation": 900,
+    "test": 1500
   },
   "training_seconds": {
-    "per_bank_xgboost": 1.4798646999988705,
+    "per_bank_xgboost": 2.0059375000128057,
     "per_bank_xgboost_by_bank": {
-      "HDFC": 0.3886262999731116,
-      "ICIC": 0.4183504999964498,
-      "PYTM": 0.3341365000233054,
-      "SBIN": 0.3204562999890186
+      "HDFC": 0.5891087999916635,
+      "ICIC": 0.4472202000033576,
+      "PYTM": 0.36769290000665933,
+      "SBIN": 0.5902559999958612
     },
-    "FedGraphSAGE": 0.056057100009638816
+    "FedGraphSAGE": 5.428296400001273
   },
   "results": [
     {
       "model": "typology_rule",
-      "n": 500,
-      "positives": 160,
+      "n": 1500,
+      "positives": 293,
       "scored_coverage": 1.0,
-      "pr_auc": 0.41350000000000003,
-      "recall@1%fpr": 0.1375,
-      "recall@5%fpr": 0.1375,
-      "precision@5%": 0.88,
-      "recall@5%": 0.1375,
-      "false_positive_rate@5%": 0.008823529411764706,
-      "ring_recall@5%": 0.5652173913043478,
+      "pr_auc": 0.351872582480091,
+      "recall@1%fpr": 0.1945392491467577,
+      "recall@5%fpr": 0.1945392491467577,
+      "precision@5%": 0.76,
+      "recall@5%": 0.1945392491467577,
+      "false_positive_rate@5%": 0.014913007456503728,
+      "ring_recall@5%": 0.5581395348837209,
       "legitimate_high_activity": {
-        "eligible_accounts": 11,
-        "false_positives": 0,
-        "false_positive_rate": 0.0
+        "eligible_accounts": 48,
+        "false_positives": 2,
+        "false_positive_rate": 0.041666666666666664
       },
       "latency": {
-        "elapsed_seconds": 0.016994600009638816,
-        "test_accounts": 500,
-        "milliseconds_per_test_account": 0.03398920001927763
+        "elapsed_seconds": 0.012395299971103668,
+        "test_accounts": 1500,
+        "milliseconds_per_test_account": 0.008263533314069113
       }
     },
     {
       "model": "per_bank_xgboost",
-      "n": 500,
-      "positives": 160,
+      "n": 1500,
+      "positives": 293,
       "scored_coverage": 1.0,
-      "pr_auc": 0.6435506538803236,
-      "recall@1%fpr": 0.175,
-      "recall@5%fpr": 0.39375,
-      "precision@5%": 0.92,
-      "recall@5%": 0.14375,
-      "false_positive_rate@5%": 0.0058823529411764705,
-      "ring_recall@5%": 0.6956521739130435,
+      "pr_auc": 0.6031292034872396,
+      "recall@1%fpr": 0.2832764505119454,
+      "recall@5%fpr": 0.44368600682593856,
+      "precision@5%": 0.8666666666666667,
+      "recall@5%": 0.22184300341296928,
+      "false_positive_rate@5%": 0.008285004142502071,
+      "ring_recall@5%": 0.7441860465116279,
       "legitimate_high_activity": {
-        "eligible_accounts": 11,
-        "false_positives": 0,
-        "false_positive_rate": 0.0
+        "eligible_accounts": 48,
+        "false_positives": 1,
+        "false_positive_rate": 0.020833333333333332
       },
       "latency": {
-        "elapsed_seconds": 5.407062600017525,
-        "test_accounts": 500,
-        "milliseconds_per_test_account": 10.81412520003505
+        "elapsed_seconds": 8.63503900001524,
+        "test_accounts": 1500,
+        "milliseconds_per_test_account": 5.756692666676827
       }
     },
     {
       "model": "FedGraphSAGE",
-      "n": 500,
-      "positives": 160,
+      "n": 1500,
+      "positives": 293,
       "scored_coverage": 1.0,
-      "pr_auc": 0.28488572073743,
-      "recall@1%fpr": 0.0,
-      "recall@5%fpr": 0.0375,
-      "precision@5%": 0.28,
-      "recall@5%": 0.04375,
-      "false_positive_rate@5%": 0.052941176470588235,
-      "ring_recall@5%": 0.30434782608695654,
+      "pr_auc": 0.5094606671949087,
+      "recall@1%fpr": 0.32764505119453924,
+      "recall@5%fpr": 0.3720136518771331,
+      "precision@5%": 0.9866666666666667,
+      "recall@5%": 0.2525597269624573,
+      "false_positive_rate@5%": 0.0008285004142502071,
+      "ring_recall@5%": 0.6744186046511628,
       "legitimate_high_activity": {
-        "eligible_accounts": 11,
-        "false_positives": 2,
-        "false_positive_rate": 0.18181818181818182
+        "eligible_accounts": 48,
+        "false_positives": 1,
+        "false_positive_rate": 0.020833333333333332
       },
       "latency": {
-        "elapsed_seconds": 0.25047000002814457,
-        "test_accounts": 500,
-        "milliseconds_per_test_account": 0.5009400000562891
+        "elapsed_seconds": 0.5455537999805529,
+        "test_accounts": 1500,
+        "milliseconds_per_test_account": 0.36370253332036856
       }
     },
     {
       "model": "integrated_hybrid",
-      "n": 500,
-      "positives": 160,
+      "n": 1500,
+      "positives": 293,
       "scored_coverage": 1.0,
-      "pr_auc": 0.5250763187468834,
-      "recall@1%fpr": 0.04375,
-      "recall@5%fpr": 0.20625,
-      "precision@5%": 0.6,
-      "recall@5%": 0.09375,
-      "false_positive_rate@5%": 0.029411764705882353,
-      "ring_recall@5%": 0.43478260869565216,
+      "pr_auc": 0.6018617547432971,
+      "recall@1%fpr": 0.3378839590443686,
+      "recall@5%fpr": 0.40273037542662116,
+      "precision@5%": 1.0,
+      "recall@5%": 0.25597269624573377,
+      "false_positive_rate@5%": 0.0,
+      "ring_recall@5%": 0.6976744186046512,
       "legitimate_high_activity": {
-        "eligible_accounts": 11,
+        "eligible_accounts": 48,
         "false_positives": 0,
         "false_positive_rate": 0.0
       },
       "latency": {
-        "elapsed_seconds": 5.859146700066049,
-        "test_accounts": 500,
-        "milliseconds_per_test_account": 11.718293400132097
+        "elapsed_seconds": 9.417256599990651,
+        "test_accounts": 1500,
+        "milliseconds_per_test_account": 6.278171066660434
       }
     }
   ],
   "inference_seconds": {
-    "local_xgb": 5.407062600017525,
-    "graph_and_propagation": 0.25047000002814457,
-    "rule": 0.016994600009638816,
-    "hybrid_fusion": 0.20161410002037883
+    "local_xgb": 8.63503900001524,
+    "graph_and_propagation": 0.5455537999805529,
+    "rule": 0.012395299971103668,
+    "hybrid_fusion": 0.23666379999485798
   }
 }

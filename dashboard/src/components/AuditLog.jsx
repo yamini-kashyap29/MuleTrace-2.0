@@ -22,6 +22,7 @@ function safeTargetId(item) {
 export default function AuditLog({ authorization, dataContext, scenarioId }) {
   const [action, setAction] = useState("");
   const [offset, setOffset] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -55,7 +56,7 @@ export default function AuditLog({ authorization, dataContext, scenarioId }) {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [action, authorization, dataContext, offset, scenarioId]);
+  }, [action, authorization, dataContext, offset, refreshTick, scenarioId]);
 
   const hasPrevious = offset > 0;
   const hasNext = Boolean(result && offset + result.limit < result.total);
@@ -71,9 +72,9 @@ export default function AuditLog({ authorization, dataContext, scenarioId }) {
           <span className="mode-badge mode-live">{dataContext.replaceAll("_", " ")}</span>
         </div>
         {!authorization && <div className="muted">Enter a server-verified Bearer credential to load audit records.</div>}
-        {!["PRIMARY_SYNTHETIC", "ISOLATED_REPLAY", "SCENARIO_REPLAY"].includes(dataContext) && (
+            {!["PRIMARY_SYNTHETIC", "ISOLATED_REPLAY", "SCENARIO_REPLAY"].includes(dataContext) && (
           <div className="audit-context-warning">
-            Audit records are not loaded: this context does not expose a compatible audit log. This prevents displaying primary audit events beside trace data from another context.
+            Audit records are not loaded while Live Trace is in {dataContext.replaceAll("_", " ")} illustration mode. Switch Live Trace to Live Synthetic (Isolated Replay or Scenario Replay) to inspect server-generated audit entries.
           </div>
         )}
         {["PRIMARY_SYNTHETIC", "ISOLATED_REPLAY", "SCENARIO_REPLAY"].includes(dataContext) && authorization && (
@@ -87,6 +88,14 @@ export default function AuditLog({ authorization, dataContext, scenarioId }) {
                   placeholder="All actions"
                 />
               </label>
+              <button
+                type="button"
+                className="act secondary-act"
+                disabled={loading}
+                onClick={() => setRefreshTick((value) => value + 1)}
+              >
+                Refresh audit chain
+              </button>
               <span className="muted">
                 {dataContext.replaceAll("_", " ")}
                 {dataContext === "SCENARIO_REPLAY" && scenarioId ? ` · ${scenarioId}` : ""}

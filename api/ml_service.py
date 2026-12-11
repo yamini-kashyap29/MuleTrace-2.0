@@ -18,7 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from api.db import get_bank_connection  # noqa: E402
+from api.db import (  # noqa: E402
+    begin_immediate_with_retry,
+    ensure_schema_migrations,
+    get_bank_connection,
+    get_hub_connection,
+)
 from mulenet import config, features  # noqa: E402
 from mulenet.privacy import SUPPORTED_BANKS  # noqa: E402
 from mulenet.xgb_model import BankXGBModel  # noqa: E402
@@ -54,7 +59,7 @@ def _read_local_history(
     account_token: str,
     prediction_cutoff: int,
     data_dir: str | Path | None,
-) -> tuple[str | None, list[sqlite3.Row]]:
+) -> tuple[str | None, int | None, float | None, list[sqlite3.Row]]:
     if bank_id not in SUPPORTED_BANKS:
         raise ValueError(f"Unsupported bank_id '{bank_id}'.")
     if isinstance(prediction_cutoff, bool) or not isinstance(prediction_cutoff, int) or prediction_cutoff < 0:
@@ -62,14 +67,24 @@ def _read_local_history(
 
     conn = get_bank_connection(bank_id, data_dir=data_dir)
     try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(accounts)").fetchall()}
+        select_cols = ["account_id"]
+        if "opened_ts" in cols:
+            select_cols.append("opened_ts")
+        if "kyc_score" in cols:
+            select_cols.append("kyc_score")
         account = conn.execute(
-            "SELECT account_id FROM accounts WHERE account_token = ? AND bank_id = ?",
+            f"SELECT {', '.join(select_cols)} FROM accounts WHERE account_token = ? AND bank_id = ?",
             (account_token, bank_id),
         ).fetchone()
         if account is None:
-            return None, []
+            return None, None, None, []
 
         account_id = str(account["account_id"])
+        raw_opened = account["opened_ts"] if "opened_ts" in select_cols else None
+        opened_ts = int(raw_opened) if raw_opened is not None else None
+        raw_kyc = account["kyc_score"] if "kyc_score" in select_cols else None
+        kyc_score = float(raw_kyc) if raw_kyc is not None else None
         rows = conn.execute(
             f"""
             SELECT txn_id, src_bank, dst_bank, src_account, dst_account,
@@ -82,7 +97,7 @@ def _read_local_history(
             """,
             (prediction_cutoff, prediction_cutoff, account_id, account_id),
         ).fetchall()
-        return account_id, rows
+        return account_id, opened_ts, kyc_score, rows
     finally:
         conn.close()
 
@@ -96,13 +111,19 @@ def build_local_feature_snapshot(
     data_dir: str | Path | None = None,
 ) -> LocalFeatureSnapshot | None:
     """Build the B1 feature row from completed, bank-local history only."""
-    account_id, rows = _read_local_history(
+    account_id, opened_ts, kyc_score, rows = _read_local_history(
         bank_id, account_token, prediction_cutoff, data_dir
     )
     if account_id is None:
         return None
 
-    missing_features = set(feature_columns) & STATIC_FEATURES_REQUIRING_LOCAL_METADATA
+    valid_opened = opened_ts if (opened_ts is not None and opened_ts <= prediction_cutoff) else None
+    valid_kyc = kyc_score if (kyc_score is not None and np.isfinite(kyc_score)) else None
+    missing_features: set[str] = set()
+    if valid_kyc is None and "kyc_score" in feature_columns:
+        missing_features.add("kyc_score")
+    if valid_opened is None:
+        missing_features |= set(feature_columns) & {"account_age_days", "age_at_first_txn_days"}
     if not rows:
         return LocalFeatureSnapshot(
             feature_row={},
@@ -130,8 +151,8 @@ def build_local_feature_snapshot(
             "account_id": account_id,
             "bank": bank_id,
             "kind": None,
-            "kyc_score": np.nan,
-            "opened_ts": np.nan,
+            "kyc_score": valid_kyc if valid_kyc is not None else np.nan,
+            "opened_ts": valid_opened if valid_opened is not None else np.nan,
         }
     }
     for row in rows:
@@ -357,6 +378,12 @@ def assess_account(
         "assessment_incomplete": assessment_incomplete,
         "approved_reason_codes": reasons,
         "history_count": snapshot.history_count,
+        "prediction_cutoff": prediction_cutoff,
+        "model_provenance": {
+            "model_name": "per-bank-xgboost",
+            "model_version": f"bank-{bank_id}-v1",
+            "evidence_source": "local_xgb",
+        },
     }
     result["shap_available"] = explanation is not None
     if shap_error:
@@ -384,3 +411,203 @@ class ModelRiskAdapter:
             data_dir=context.get("data_dir"),
             propagated_score=context.get("propagated_risk_score"),
         )
+
+
+def _amount_band(amount_paise: int) -> str:
+    if amount_paise >= 10_000_000:
+        return ">=100k_inr"
+    if amount_paise >= 1_000_000:
+        return "10k_to_100k_inr"
+    return "<10k_inr"
+
+
+def _velocity_band(score: float) -> str:
+    if score >= 0.75:
+        return "HIGH"
+    if score >= 0.40:
+        return "MEDIUM"
+    return "LOW"
+
+
+def persist_risk_signal(
+    assessment: dict[str, Any],
+    *,
+    bank_id: str,
+    account_token: str,
+    token_version: str = "v1",
+    prediction_cutoff: int,
+    txn_id: str,
+    amount_paise: int,
+    data_context: str = "PRIMARY_SYNTHETIC",
+    data_dir: str | Path | None = None,
+) -> str | None:
+    """Persist one privacy-reduced Track B risk signal idempotently into hub.db."""
+    if not assessment.get("available") or assessment.get("risk_score") is None:
+        return None
+    if bank_id not in SUPPORTED_BANKS or not str(account_token).startswith("tok_"):
+        return None
+
+    score = float(assessment["risk_score"])
+    if not np.isfinite(score) or not 0.0 <= score <= 1.0:
+        return None
+
+    safe_txn = "".join(c if c.isalnum() or c in "_.:-" else "_" for c in str(txn_id))[:150]
+    signal_id = f"sig_{safe_txn}"
+    provenance = assessment.get("model_provenance") or {}
+    model_name = str(provenance.get("model_name") or "per-bank-xgboost")
+    model_version = str(provenance.get("model_version") or f"bank-{bank_id}-v1")
+    incomplete = bool(assessment.get("assessment_incomplete", True))
+    evidence_source = "local_xgb_partial" if incomplete else str(provenance.get("evidence_source") or "local_xgb")
+    evidence_completeness = "PARTIAL" if incomplete else "COMPLETE"
+    history_count = assessment.get("history_count")
+    history_completeness = (
+        "COMPLETE"
+        if isinstance(history_count, int) and history_count >= MIN_COMPLETED_HISTORY_TRANSACTIONS
+        else "PARTIAL"
+    )
+    reason_codes = [
+        item["code"]
+        for item in assessment.get("approved_reason_codes", [])
+        if isinstance(item, dict) and isinstance(item.get("code"), str)
+    ]
+
+    conn = get_hub_connection(data_dir=data_dir)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(risk_signals)").fetchall()}
+        if "data_context" not in cols:
+            ensure_schema_migrations(conn, "hub")
+        begin_immediate_with_retry(conn)
+        conn.execute(
+            """
+            INSERT INTO risk_signals (
+                signal_id, account_token, token_version, bank_id, ts_bucket,
+                risk_score, velocity_band, typology_flags_json, amount_band_paise,
+                txn_id, model_name, model_version, evidence_source,
+                evidence_completeness, history_completeness, prediction_cutoff, data_context
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(signal_id) DO NOTHING
+            """,
+            (
+                signal_id,
+                account_token,
+                token_version,
+                bank_id,
+                int(prediction_cutoff),
+                score,
+                _velocity_band(score),
+                json.dumps(reason_codes, separators=(",", ":")),
+                _amount_band(int(amount_paise)),
+                safe_txn,
+                model_name,
+                model_version,
+                evidence_source,
+                evidence_completeness,
+                history_completeness,
+                int(prediction_cutoff),
+                str(data_context),
+            ),
+        )
+        conn.execute("COMMIT")
+        return signal_id
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+class ModelAndHubRiskProvider:
+    """Trusted server-side provider connecting Track B XGBoost & hub signals to Track C."""
+
+    def predict_risk(
+        self, bank_id: str, account_token: str, context: dict[str, Any]
+    ) -> dict[str, Any]:
+        data_context = str(context.get("data_context") or "PRIMARY_SYNTHETIC")
+        if data_context == "SCENARIO_REPLAY":
+            return {}
+
+        as_of_ts = context.get("as_of_ts")
+        if isinstance(as_of_ts, bool) or not isinstance(as_of_ts, int) or as_of_ts < 0:
+            return {}
+
+        data_dir = context.get("data_dir")
+        # 1. Check persisted privacy-reduced risk signal at or before investigation cutoff
+        conn = get_hub_connection(data_dir=data_dir)
+        try:
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(risk_signals)").fetchall()}
+            has_ext = "model_name" in cols
+            select_ext = (
+                ", model_name, model_version, evidence_source, evidence_completeness"
+                if has_ext
+                else ""
+            )
+            row = conn.execute(
+                f"""
+                SELECT signal_id, account_token, bank_id, ts_bucket, risk_score,
+                       typology_flags_json{select_ext}
+                FROM risk_signals
+                WHERE account_token = ? AND bank_id = ? AND ts_bucket <= ?
+                ORDER BY ts_bucket DESC, signal_id DESC
+                LIMIT 1
+                """,
+                (account_token, bank_id, as_of_ts),
+            ).fetchone()
+        finally:
+            conn.close()
+
+        if row is not None:
+            raw_flags = row["typology_flags_json"]
+            try:
+                parsed_flags = json.loads(raw_flags) if raw_flags else []
+            except json.JSONDecodeError:
+                parsed_flags = []
+            completeness = (
+                row["evidence_completeness"]
+                if has_ext and row["evidence_completeness"] in ("COMPLETE", "PARTIAL", "UNKNOWN")
+                else "PARTIAL"
+            )
+            model_name = row["model_name"] if has_ext and row["model_name"] else "per-bank-xgboost"
+            model_version = row["model_version"] if has_ext and row["model_version"] else f"bank-{bank_id}-v1"
+            return {
+                "account_token": account_token,
+                "bank_id": bank_id,
+                "combined_risk": float(row["risk_score"]),
+                "local_model_risk": float(row["risk_score"]),
+                "propagated_risk": None,
+                "approved_reason_codes": [str(c) for c in parsed_flags if isinstance(c, str)],
+                "evidence_completeness": completeness,
+                "local_only_incomplete": completeness != "COMPLETE",
+                "model_provenance": {
+                    "model_name": str(model_name),
+                    "model_version": str(model_version),
+                },
+                "observation_ts": int(row["ts_bucket"]),
+                "propagation_included": False,
+            }
+
+        # 2. Fall back to live cutoff-bounded local XGBoost inference (strictly ts < as_of_ts)
+        live = assess_account(bank_id, account_token, as_of_ts, data_dir=data_dir)
+        if not live.get("available") or live.get("risk_score") is None:
+            return {}
+        incomplete = bool(live.get("assessment_incomplete", True))
+        return {
+            "account_token": account_token,
+            "bank_id": bank_id,
+            "combined_risk": float(live["risk_score"]),
+            "local_model_risk": float(live["risk_score"]),
+            "propagated_risk": None,
+            "approved_reason_codes": [
+                item["code"]
+                for item in live.get("approved_reason_codes", [])
+                if isinstance(item, dict) and isinstance(item.get("code"), str)
+            ],
+            "evidence_completeness": "PARTIAL" if incomplete else "COMPLETE",
+            "local_only_incomplete": incomplete,
+            "model_provenance": {
+                "model_name": "per-bank-xgboost",
+                "model_version": f"bank-{bank_id}-v1",
+            },
+            "observation_ts": as_of_ts,
+            "propagation_included": False,
+        }

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 from mulenet.intervention import (
+    EvidenceCompleteness,
     PolicyThresholds,
     SyntheticDataMode,
     evaluate_policy,
@@ -73,6 +74,11 @@ class TrackCInterventionAdapter:
         account_token: str,
         risk_score: float | None,
         edges: list[dict[str, Any]],
+        *,
+        evidence_completeness: EvidenceCompleteness = "UNKNOWN",
+        approved_reason_codes: Iterable[str | Mapping[str, Any]] = (),
+        model_provenance: Mapping[str, Any] | None = None,
+        local_only_incomplete: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(edges, list):
             raise ValueError("edges must be a list")
@@ -81,15 +87,17 @@ class TrackCInterventionAdapter:
             account_token=account_token,
             bank_id=bank_id,
             combined_risk=risk_score,
-            local_model_risk=None,
+            local_model_risk=risk_score if local_only_incomplete else None,
             propagated_risk=None,
-            evidence_completeness="UNKNOWN",
+            evidence_completeness=evidence_completeness,
             trace_completeness="UNKNOWN",
-            approved_reason_codes=(),
+            approved_reason_codes=approved_reason_codes,
             legitimate_activity_indicators=(),
+            model_provenance=model_provenance,
             as_of_ts=self.clock(),
             thresholds=self.thresholds,
             synthetic_data_mode=self.synthetic_data_mode,
+            local_only_incomplete=local_only_incomplete,
         )
         result["edge_count"] = len(edges)
         result["simulated"] = self.synthetic_data_mode == "MOCK"

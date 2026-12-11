@@ -268,11 +268,12 @@ def _select_hybrid_weights(validation_evidence, y_validation, banks):
     return dict(best_weights), best_ap
 
 
-def run_benchmark(accounts_count=2000, rings_count=30, rounds=4, epochs=20):
+def run_benchmark(accounts_count=2000, rings_count=30, rounds=4, epochs=20, days_count=None):
     cfg = config.load()
     cfg.simulation.n_accounts = accounts_count
     cfg.simulation.n_rings = rings_count
-    cfg.simulation.n_days = 45
+    if days_count is not None:
+        cfg.simulation.n_days = days_count
     cfg.model.epochs = epochs
     cfg.federated.rounds = rounds
     cfg.federated.local_epochs = 2
@@ -445,6 +446,24 @@ def run_benchmark(accounts_count=2000, rings_count=30, rounds=4, epochs=20):
     if ring_sets["train"] & ring_sets["validation"] or ring_sets["train"] & ring_sets["test"] or ring_sets["validation"] & ring_sets["test"]:
         raise RuntimeError("planted ring members leaked across data partitions")
 
+    fedavg_rounds_requested = int(cfg.federated.rounds)
+    fedavg_rounds_completed = int(len(transcript))
+    fedavg_clients_per_round = [int(item["clients"]) for item in transcript]
+    fedavg_client_updates = int(sum(item["clients"] for item in transcript))
+    fedavg_model_parameters = (
+        int(transcript[0]["weights_exchanged"])
+        if transcript
+        else int(sum(v.numel() for v in fed_model.state_dict().values()))
+    )
+    fedavg_records_exchanged = int(sum(item["records_exchanged"] for item in transcript))
+    fedavg_training_status = (
+        "COMPLETED"
+        if fedavg_rounds_completed == fedavg_rounds_requested and fedavg_rounds_completed > 0
+        else "PARTIAL"
+        if fedavg_rounds_completed > 0
+        else "NOT_TRAINED_INSUFFICIENT_CLIENT_SEEDS"
+    )
+
     return {
         "protocol": {
             "synthetic_only": True,
@@ -460,7 +479,14 @@ def run_benchmark(accounts_count=2000, rings_count=30, rounds=4, epochs=20):
             "rank_scores_are_calibrated_probabilities": False,
             "alert_budget": cfg.scoring.alert_budget,
             "high_activity_definition": "Test legitimate accounts with ft_total at or above the training-cohort 95th percentile.",
-            "fedavg_records_exchanged": int(sum(item["records_exchanged"] for item in transcript)),
+            "fedavg_rounds_requested": fedavg_rounds_requested,
+            "fedavg_rounds_completed": fedavg_rounds_completed,
+            "fedavg_clients_per_round": fedavg_clients_per_round,
+            "fedavg_client_updates": fedavg_client_updates,
+            "fedavg_model_parameters": fedavg_model_parameters,
+            "fedavg_records_exchanged": fedavg_records_exchanged,
+            "fedavg_training_status": fedavg_training_status,
+            "fedavg_communication_note": "Simulated in-process FedAvg weight aggregation; zero raw customer records shared.",
             "fund_interception": None,
             "fund_interception_note": "Not measured; the fund-tracing track is not integrated into this benchmark.",
         },
@@ -515,12 +541,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--accounts", type=int, default=2000)
     parser.add_argument("--rings", type=int, default=30)
+    parser.add_argument("--days", type=int, default=None)
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--output", default="artifacts/b3_benchmark.json")
     args = parser.parse_args()
 
-    result = run_benchmark(args.accounts, args.rings, args.rounds, args.epochs)
+    result = run_benchmark(args.accounts, args.rings, args.rounds, args.epochs, days_count=args.days)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")

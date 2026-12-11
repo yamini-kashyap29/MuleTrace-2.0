@@ -19,11 +19,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from .env_loader import load_local_env
+
+load_local_env()
+
+from .ledger import SQLiteRestrictionAdapter
+from .ml_service import ModelAndHubRiskProvider
+from .replay import resolve_replay_dir
 from .routers_infra import infra_router
 from .routers_trace import trace_router
 from .store import STORE, records
 
 app = FastAPI(title="MuleNet", version="0.4.0")
+app.state.replay_dir = resolve_replay_dir(None)
+app.state.risk_provider = ModelAndHubRiskProvider()
+app.state.restriction_adapter = SQLiteRestrictionAdapter()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

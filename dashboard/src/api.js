@@ -55,6 +55,10 @@ function post(path, body, credential) {
 export const api = {
   health: () => get("/health"),
   overview: () => get("/overview"),
+  benchmarks: () => get("/benchmarks"),
+  authMe: (credential) => get("/auth/me", credential),
+  explainAccount: (accountToken, bankId, credential) =>
+    get(`/accounts/${encodeURIComponent(accountToken)}/explain?${queryString({ bank_id: bankId })}`, credential),
   alerts: (params = {}) => {
     return get(`/alerts?${queryString(params)}`);
   },

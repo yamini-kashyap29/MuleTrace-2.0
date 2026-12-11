@@ -15,7 +15,7 @@ Atomicity model:
   files; it is not distributed multi-host two-phase commit.
 
 Schema migrations:
-- ``SCHEMA_VERSION = 2`` safely upgrades earlier A2+A3 database files using
+- ``SCHEMA_VERSION = 3`` safely upgrades earlier A2+A3 database files using
   additive ``ALTER TABLE`` / ``CREATE TABLE IF NOT EXISTS`` without deleting
   existing databases or data.
 
@@ -43,7 +43,7 @@ from mulenet.privacy import SUPPORTED_BANKS  # noqa: E402
 DATA_DIR_ENV = "MULETRACE_DATA_DIR"
 DEFAULT_DATA_DIR = ROOT / "data"
 BANK_ORDER: tuple[str, ...] = tuple(sorted(SUPPORTED_BANKS))
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _DIR_LOCKS_GUARD = threading.Lock()
 _DIR_LOCKS: dict[str, threading.RLock] = {}
@@ -220,7 +220,18 @@ CREATE TABLE IF NOT EXISTS accounts (
     account_token TEXT UNIQUE NOT NULL,
     token_version TEXT NOT NULL DEFAULT 'v1',
     is_synthetic_balance INTEGER NOT NULL DEFAULT 1 CHECK (is_synthetic_balance IN (0, 1)),
+    opened_ts INTEGER,
+    kyc_score REAL,
     CHECK (reserved_paise <= balance_paise)
+);
+
+CREATE TABLE IF NOT EXISTS account_restriction_locks (
+    account_token TEXT PRIMARY KEY,
+    bank_id TEXT NOT NULL CHECK (bank_id IN ('HDFC', 'ICIC', 'PYTM', 'SBIN')),
+    case_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('RESTRICTED', 'RELEASED')),
+    updated_ts INTEGER NOT NULL CHECK (updated_ts >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
@@ -289,7 +300,15 @@ CREATE TABLE IF NOT EXISTS risk_signals (
     risk_score REAL NOT NULL CHECK (risk_score >= 0.0 AND risk_score <= 1.0),
     velocity_band TEXT NOT NULL,
     typology_flags_json TEXT NOT NULL,
-    amount_band_paise TEXT NOT NULL
+    amount_band_paise TEXT NOT NULL,
+    txn_id TEXT,
+    model_name TEXT,
+    model_version TEXT,
+    evidence_source TEXT,
+    evidence_completeness TEXT,
+    history_completeness TEXT,
+    prediction_cutoff INTEGER,
+    data_context TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tokenized_edges (
@@ -351,6 +370,7 @@ CREATE TABLE IF NOT EXISTS replay_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_hub_signals_tok ON risk_signals(account_token, ts_bucket);
+CREATE INDEX IF NOT EXISTS idx_hub_signals_txn ON risk_signals(txn_id);
 CREATE INDEX IF NOT EXISTS idx_hub_edges_src_ts ON tokenized_edges(src_token, timestamp);
 CREATE INDEX IF NOT EXISTS idx_hub_edges_dst_ts ON tokenized_edges(dst_token, timestamp);
 CREATE INDEX IF NOT EXISTS idx_hub_nonces_exp ON seen_nonces(expires_ts);
@@ -374,6 +394,11 @@ def ensure_schema_migrations(
     """
     if kind == "bank":
         conn.executescript(_BANK_SCHEMA_SQL)
+        acct_cols = _table_columns(conn, "accounts")
+        if "opened_ts" not in acct_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN opened_ts INTEGER;")
+        if "kyc_score" not in acct_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN kyc_score REAL;")
         tx_cols = _table_columns(conn, "transactions")
         if "hold_reason" not in tx_cols:
             conn.execute("ALTER TABLE transactions ADD COLUMN hold_reason TEXT;")
@@ -383,6 +408,20 @@ def ensure_schema_migrations(
             conn.execute("ALTER TABLE transactions ADD COLUMN settled_ts INTEGER;")
     elif kind == "hub":
         conn.executescript(_HUB_SCHEMA_SQL)
+        sig_cols = _table_columns(conn, "risk_signals")
+        for col_name, col_type in (
+            ("txn_id", "TEXT"),
+            ("model_name", "TEXT"),
+            ("model_version", "TEXT"),
+            ("evidence_source", "TEXT"),
+            ("evidence_completeness", "TEXT"),
+            ("history_completeness", "TEXT"),
+            ("prediction_cutoff", "INTEGER"),
+            ("data_context", "TEXT"),
+        ):
+            if col_name not in sig_cols:
+                conn.execute(f"ALTER TABLE risk_signals ADD COLUMN {col_name} {col_type};")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_hub_signals_txn ON risk_signals(txn_id);")
         edge_cols = _table_columns(conn, "tokenized_edges")
         if "reservation_bank" not in edge_cols:
             conn.execute("ALTER TABLE tokenized_edges ADD COLUMN reservation_bank TEXT;")

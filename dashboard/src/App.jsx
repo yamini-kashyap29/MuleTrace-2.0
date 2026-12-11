@@ -19,8 +19,8 @@ export default function App() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [credential, setCredential] = useState("");
-  const [traceDataContext, setTraceDataContext] = useState("PRIMARY_SYNTHETIC");
-  const [traceScenarioId, setTraceScenarioId] = useState("");
+  const [traceDataContext, setTraceDataContext] = useState("SCENARIO_REPLAY");
+  const [traceScenarioId, setTraceScenarioId] = useState("SCN-06");
 
   const handleTraceContextChange = useCallback((context, scenarioId) => {
     setTraceDataContext(context);

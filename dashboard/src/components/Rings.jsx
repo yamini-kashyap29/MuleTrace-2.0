@@ -30,7 +30,9 @@ export default function Rings() {
     <div className="split">
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
         <div style={{ padding: "12px 14px", borderBottom: "1px solid var(--line)" }}>
-          <span className="muted">{rings.length} rings assembled from the alert queue</span>
+          <span className="muted">
+            {rings.length} historical pipeline rings (static artifact batch — not updated by live replay)
+          </span>
         </div>
         <div style={{ maxHeight: "calc(100vh - 190px)", overflow: "auto" }}>
           <table>

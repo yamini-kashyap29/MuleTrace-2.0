@@ -33,7 +33,7 @@ from api.db import (
     init_all_databases,
     resolve_db_paths,
 )
-from api.ml_service import assess_account
+from api.ml_service import assess_account, persist_risk_signal
 from mulenet.audit import append_audit_event
 from mulenet.privacy import TXN_MSG_TYPE, sign_message
 from scripts.init_banks import initialize_banking_databases
@@ -212,6 +212,18 @@ def run_replay(
             result["ts"],
             data_dir=rdir,
         )
+        if assessment.get("available"):
+            persist_risk_signal(
+                assessment,
+                bank_id=result["src_bank"],
+                account_token=result["src_account_token"],
+                token_version=result.get("token_version", "v1"),
+                prediction_cutoff=result["ts"],
+                txn_id=result["txn_id"],
+                amount_paise=result["amount_paise"],
+                data_context="ISOLATED_REPLAY",
+                data_dir=rdir,
+            )
         processed.append(
             {
                 "step": step_num,
@@ -221,6 +233,7 @@ def run_replay(
                 "src_account_token": result["src_account_token"],
                 "dst_account_token": result["dst_account_token"],
                 "amount_paise": result["amount_paise"],
+                "ts": result["ts"],
                 "status": result["status"],
                 "assessment": assessment,
                 "synthetic_note": tpl["synthetic_note"],

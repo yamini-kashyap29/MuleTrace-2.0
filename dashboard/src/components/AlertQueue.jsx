@@ -19,6 +19,9 @@ function formatPaise(value) {
 }
 
 function reasonMessage(action, reasonCode, selected) {
+  if (action === "HOLD") {
+    return `Place a synthetic sender reservation hold on this transaction with reason ${reasonCode}?\nFunds remain reserved at the sender bank with ₹0.00 destination credit.`;
+  }
   const label = action === "APPROVE" ? "Approve this synthetic recommendation" : `${action} this case`;
   let warning = "\nNo enforcement is claimed unless the server confirms the resulting state.";
   if (selected?.recommended_level === "RECOMMEND_LIEN") {
@@ -38,6 +41,8 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
   const [selectedId, setSelectedId] = useState("");
   const [role, setRole] = useState("");
   const [signals, setSignals] = useState([]);
+  const [explain, setExplain] = useState(null);
+  const [explainErr, setExplainErr] = useState("");
   const [action, setAction] = useState("APPROVE");
   const [reasonCode, setReasonCode] = useState("INSUFFICIENT_EVIDENCE");
   const [transactionId, setTransactionId] = useState("");
@@ -45,9 +50,12 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  const isMockContext = dataContext === "MOCK_FIXTURES";
+  const effectiveScenarioId = dataContext === "SCENARIO_REPLAY" && scenarioId ? scenarioId : undefined;
   const selected = cases.find((item) => item.case_id === selectedId) || null;
   const permittedStates = {
     APPROVE: ["PENDING_ANALYST_AUTH", "ENFORCEMENT_PENDING", "ENFORCEMENT_FAILED"],
+    HOLD: ["PENDING_ANALYST_AUTH", "APPROVED", "ENFORCEMENT_PENDING", "ENFORCEMENT_FAILED"],
     RELEASE: ["OPEN", "PENDING_ANALYST_AUTH", "APPROVED", "ENFORCEMENT_PENDING", "ENFORCEMENT_FAILED", "ENFORCED"],
     OVERRIDE: ["OPEN", "PENDING_ANALYST_AUTH", "APPROVED", "ENFORCEMENT_PENDING", "ENFORCEMENT_FAILED", "ENFORCED"],
   };
@@ -58,15 +66,20 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
   const actionStateAllowed = selected && (
     action === "RELEASE" && selected.enforced_level === "TEMPORARY_HOLD"
       ? selected.workflow_state === "ENFORCED" && Boolean(transactionId.trim())
-      : selected.enforced_level !== "TEMPORARY_HOLD"
-        && permittedStates[action]?.includes(selected.workflow_state)
+      : action === "HOLD"
+        ? selected.enforced_level !== "TEMPORARY_HOLD"
+          && permittedStates.HOLD.includes(selected.workflow_state)
+          && Boolean(transactionId.trim())
+        : selected.enforced_level !== "TEMPORARY_HOLD"
+          && permittedStates[action]?.includes(selected.workflow_state)
   );
   const reasonAllowed = decisionReasons.includes(reasonCode);
 
   async function loadCases() {
+    if (isMockContext) return [];
     const result = await api.interventions({
       data_context: dataContext,
-      scenario_id: scenarioId || undefined,
+      scenario_id: effectiveScenarioId,
       limit: 100,
     }, authorization);
     setCases(result.items || []);
@@ -83,19 +96,31 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
     setCases([]);
     setSelectedId("");
     setSignals([]);
+    setExplain(null);
+    setExplainErr("");
     setRole("");
     setError("");
     setMessage("");
     if (!authorization) return () => { active = false; };
+    if (isMockContext) {
+      api.authMe(authorization)
+        .then((authResult) => {
+          if (active) setRole(authResult.authenticated_as?.role || "");
+        })
+        .catch((requestError) => {
+          if (active) setError(String(requestError));
+        });
+      return () => { active = false; };
+    }
 
     setLoading(true);
     Promise.all([
       api.interventions({
         data_context: dataContext,
-        scenario_id: scenarioId || undefined,
+        scenario_id: effectiveScenarioId,
         limit: 100,
       }, authorization),
-      api.audit({ verify_chain: false, limit: 1 }, authorization),
+      api.authMe(authorization),
     ])
       .then(([caseResult, authResult]) => {
         if (!active) return;
@@ -111,11 +136,11 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [authorization, dataContext, scenarioId]);
+  }, [authorization, dataContext, effectiveScenarioId, isMockContext]);
 
   useEffect(() => {
-    setTransactionId(selected?.enforcement_txn_id || "");
-  }, [selectedId, selected?.enforcement_txn_id]);
+    setTransactionId(selected?.enforcement_txn_id || selected?.seed_txn_id || "");
+  }, [selectedId, selected?.enforcement_txn_id, selected?.seed_txn_id]);
 
   useEffect(() => {
     if (!decisionReasons.includes(reasonCode)) setReasonCode(decisionReasons[0]);
@@ -124,11 +149,15 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
   useEffect(() => {
     let active = true;
     setSignals([]);
-    if (!authorization || !selected?.account_token) return () => { active = false; };
+    setExplain(null);
+    setExplainErr("");
+    if (!authorization || !selected?.account_token || isMockContext) return () => { active = false; };
+    const ctx = selected.data_context || dataContext;
+    const sc = ctx === "SCENARIO_REPLAY" ? effectiveScenarioId : undefined;
     api.hubSignals({
       account_token: selected.account_token,
-      data_context: selected.data_context || dataContext,
-      scenario_id: scenarioId || undefined,
+      data_context: ctx,
+      scenario_id: sc,
       limit: 100,
     }, authorization)
       .then((result) => {
@@ -137,26 +166,48 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
       .catch((requestError) => {
         if (active) setError(String(requestError));
       });
+    if (selected.bank_id && ["PRIMARY_SYNTHETIC", "ISOLATED_REPLAY"].includes(ctx)) {
+      api.explainAccount(selected.account_token, selected.bank_id, authorization)
+        .then((payload) => {
+          if (active) setExplain(payload);
+        })
+        .catch((err) => {
+          if (active) setExplainErr(String(err));
+        });
+    }
     return () => { active = false; };
-  }, [authorization, dataContext, scenarioId, selected?.account_token, selected?.data_context]);
+  }, [authorization, dataContext, effectiveScenarioId, isMockContext, selected?.account_token, selected?.bank_id, selected?.data_context]);
 
   async function submitDecision(event) {
     event.preventDefault();
-    if (!selected || role !== "ANALYST" || !authorization) return;
+    if (!selected || role !== "ANALYST" || !authorization || isMockContext) return;
     if (!window.confirm(reasonMessage(action, reasonCode, selected))) return;
     setError("");
     setMessage("");
     setLoading(true);
     try {
       const operationId = crypto.randomUUID();
+      const ctx = selected.data_context || dataContext;
+      const sc = ctx === "SCENARIO_REPLAY" ? effectiveScenarioId : undefined;
       let response;
-      if (action === "RELEASE" && selected.enforced_level === "TEMPORARY_HOLD") {
+      if (action === "HOLD") {
+        if (!transactionId.trim()) throw new Error("Enter the transaction ID bound to this account to reserve sender funds.");
+        response = await api.holdTransaction(transactionId.trim(), {
+          case_id: selected.case_id,
+          expected_version: selected.version,
+          data_context: ctx,
+          scenario_id: sc,
+          operation_id: operationId,
+          reason_code: reasonCode,
+          synthetic_confirmation: true,
+        }, authorization);
+      } else if (action === "RELEASE" && selected.enforced_level === "TEMPORARY_HOLD") {
         if (!transactionId.trim()) throw new Error("Enter the case-bound held transaction ID to release its sender reservation.");
         response = await api.releaseTransaction(transactionId.trim(), {
           case_id: selected.case_id,
           expected_version: selected.version,
-          data_context: selected.data_context || dataContext,
-          scenario_id: scenarioId || undefined,
+          data_context: ctx,
+          scenario_id: sc,
           operation_id: operationId,
           reason_code: reasonCode,
           synthetic_confirmation: true,
@@ -167,13 +218,13 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
           expected_version: selected.version,
           operation_id: operationId,
           reason_code: reasonCode,
-          data_context: selected.data_context || dataContext,
-          scenario_id: scenarioId || undefined,
+          data_context: ctx,
+          scenario_id: sc,
         }, authorization);
       }
       const refreshed = await api.interventions({
-        data_context: selected.data_context || dataContext,
-        scenario_id: scenarioId || undefined,
+        data_context: ctx,
+        scenario_id: sc,
         limit: 100,
       }, authorization);
       const updatedCases = refreshed.items || [];
@@ -216,9 +267,16 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
         <span className="muted">{cases.length} loaded</span>
       </div>
       {!authorization && <div className="muted">Enter a Bearer credential to load protected intervention cases.</div>}
-      {authorization && loading && <div className="muted">Loading case records…</div>}
+      {authorization && isMockContext && (
+        <div className="muted">
+          Live Trace is in MOCK illustration mode. Switch Live Trace to Live Synthetic (Scenario Replay or Isolated Replay) to load and act on server-backed intervention cases.
+        </div>
+      )}
+      {authorization && !isMockContext && loading && <div className="muted">Loading case records…</div>}
       {error && <div className="err" role="alert">{error}</div>}
-      {authorization && !loading && !error && cases.length === 0 && <div className="muted">No cases are available in this data context.</div>}
+      {authorization && !isMockContext && !loading && !error && cases.length === 0 && (
+        <div className="muted">No cases are available in this data context.</div>
+      )}
       {cases.length > 0 && (
         <div className="intervention-layout">
           <label>Case
@@ -269,10 +327,39 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
                   <span>{[provenance.model_name, provenance.model_version, provenance.evidence_source].filter(Boolean).join(" · ") || "Unavailable"}</span>
                 ) : <span className="muted">Unavailable</span>}
               </div>
+              {(explain || explainErr) && (
+                <div className="intervention-provenance">
+                  <strong>Local XGBoost &amp; SHAP assessment ({selected.bank_id})</strong>
+                  {explainErr && <div className="err">{explainErr}</div>}
+                  {explain && (
+                    <div className="kv" style={{ marginTop: 6 }}>
+                      <span className="k">Local risk score</span>
+                      <span className="v">{explain.available && Number.isFinite(explain.risk_score) ? explain.risk_score.toFixed(4) : `Unavailable (${explain.unavailable_reason || "unknown"})`}</span>
+                      <span className="k">History / coverage</span>
+                      <span className="v">
+                        {explain.history_count ?? 0} txns ·{" "}
+                        {explain.feature_coverage != null ? `${(explain.feature_coverage * 100).toFixed(0)}% features` : "coverage unavailable"}
+                      </span>
+                      <span className="k">Prediction cutoff</span>
+                      <span className="v">{explain.prediction_cutoff ?? "Unavailable"}</span>
+                      <span className="k">Top local drivers</span>
+                      <span className="v">
+                        {explain.shap_available && explain.shap?.contributions?.length
+                          ? explain.shap.contributions
+                            .slice(0, 3)
+                            .map((item) => `${item.feature} (${item.contribution >= 0 ? "+" : ""}${item.contribution.toFixed(3)})`)
+                            .join(", ")
+                          : (explain.shap_unavailable_reason || "Unavailable")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
               <form className="intervention-actions" onSubmit={submitDecision}>
                 <label>Decision
                   <select value={action} onChange={(event) => setAction(event.target.value)}>
                     <option value="APPROVE">Approve simulation</option>
+                    <option value="HOLD">Hold transaction</option>
                     <option value="RELEASE">Release</option>
                     <option value="OVERRIDE">Override</option>
                   </select>
@@ -282,7 +369,7 @@ function InterventionCases({ authorization, dataContext, scenarioId }) {
                     {decisionReasons.map((code) => <option key={code} value={code}>{code}</option>)}
                   </select>
                 </label>
-                {action === "RELEASE" && selected.enforced_level === "TEMPORARY_HOLD" && (
+                {((action === "RELEASE" && selected.enforced_level === "TEMPORARY_HOLD") || action === "HOLD") && (
                   <label>Case-bound transaction ID
                     <input value={transactionId} onChange={(event) => setTransactionId(event.target.value)} />
                   </label>
@@ -348,7 +435,7 @@ export default function AlertQueue({ banks, authorization, dataContext, scenario
               <option value="">all banks</option>
               {banks.map((b) => <option key={b} value={b}>{b}</option>)}
             </select>
-            <span className="muted">{total} in queue</span>
+            <span className="muted">{total} in historical artifact queue (not live tokens)</span>
           </div>
         </div>
         <div style={{ maxHeight: "calc(100vh - 190px)", overflow: "auto" }}>
@@ -388,7 +475,7 @@ export default function AlertQueue({ banks, authorization, dataContext, scenario
                   <div className="mono" style={{ fontSize: 16 }}>{detail.account_id}</div>
                   <div className="muted" style={{ fontSize: 12 }}>
                     {detail.score.bank} · cluster{" "}
-                    {detail.score.cluster == null ? "—" : detail.score.cluster}
+                    {detail.score.cluster == null ? "—" : detail.score.cluster} · historical batch record
                   </div>
                 </div>
                 <span className={`badge b-${band(detail.score.risk)}`} style={{ fontSize: 13, padding: "3px 10px" }}>

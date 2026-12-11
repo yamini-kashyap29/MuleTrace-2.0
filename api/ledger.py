@@ -27,6 +27,7 @@ from typing import Any
 
 from api.db import (
     attached_transaction,
+    ensure_schema_migrations,
     get_bank_connection,
     get_hub_connection,
     resolve_db_paths,
@@ -951,3 +952,197 @@ def release_expired_holds(
             )
         )
     return released
+
+
+class SQLiteRestrictionAdapter:
+    """Case-scoped, idempotent SQLite account restriction adapter for synthetic DBs."""
+
+    mode = "LIVE_SYNTHETIC"
+    accepts_data_dir = True
+
+    def _ensure_lock_table(self, bank_id: str, data_dir: str | Path | None) -> None:
+        conn = get_bank_connection(bank_id, data_dir=data_dir)
+        try:
+            has_locks = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_restriction_locks'"
+            ).fetchone()
+            if has_locks is None:
+                ensure_schema_migrations(conn, "bank")
+        finally:
+            conn.close()
+
+    def apply_restriction(
+        self,
+        *,
+        account_token: str,
+        bank_id: str,
+        case_id: str,
+        operation_id: str,
+        analyst_id: str,
+        synthetic: bool,
+        data_dir: str | Path | None = None,
+    ) -> dict[str, Any]:
+        if not synthetic or bank_id not in SUPPORTED_BANKS:
+            return {"terminal_failure": True, "operation_id": operation_id}
+        self._ensure_lock_table(bank_id, data_dir)
+        paths = resolve_db_paths(data_dir)
+        now_ts = int(time.time())
+        with attached_transaction(
+            paths.bank_dbs[bank_id],
+            {"hub": paths.hub_db},
+            data_dir=data_dir,
+        ) as conn:
+            acct = conn.execute(
+                "SELECT account_id, restriction_status FROM main.accounts WHERE account_token = ? AND bank_id = ?",
+                (account_token, bank_id),
+            ).fetchone()
+            if acct is None:
+                return {"terminal_failure": True, "operation_id": operation_id}
+
+            lock = conn.execute(
+                "SELECT case_id, operation_id, status FROM main.account_restriction_locks WHERE account_token = ?",
+                (account_token,),
+            ).fetchone()
+            if lock is not None:
+                if (
+                    lock["status"] == "RESTRICTED"
+                    and lock["case_id"] == case_id
+                    and lock["operation_id"] == operation_id
+                ):
+                    return {
+                        "confirmed": True,
+                        "operation_id": operation_id,
+                        "enforcement_reference": f"sql_restr_{case_id}_{operation_id[:8]}",
+                    }
+                if lock["status"] == "RESTRICTED" and lock["case_id"] != case_id:
+                    return {"terminal_failure": True, "operation_id": operation_id}
+
+            conn.execute(
+                "UPDATE main.accounts SET restriction_status = 'RESTRICTED' WHERE bank_id = ? AND account_token = ?",
+                (bank_id, account_token),
+            )
+            conn.execute(
+                """
+                INSERT INTO main.account_restriction_locks (
+                    account_token, bank_id, case_id, operation_id, status, updated_ts
+                ) VALUES (?, ?, ?, ?, 'RESTRICTED', ?)
+                ON CONFLICT(account_token) DO UPDATE SET
+                    bank_id = excluded.bank_id,
+                    case_id = excluded.case_id,
+                    operation_id = excluded.operation_id,
+                    status = excluded.status,
+                    updated_ts = excluded.updated_ts
+                """,
+                (account_token, bank_id, case_id, operation_id, now_ts),
+            )
+            audit_rec = append_audit_event(
+                conn,
+                actor_type="ANALYST",
+                actor_id=analyst_id,
+                action="ACCOUNT_RESTRICTED",
+                target_type="ACCOUNT",
+                target_id=account_token,
+                details={
+                    "bank_id": bank_id,
+                    "case_id": case_id,
+                    "operation_id": operation_id,
+                    "restriction_status": "RESTRICTED",
+                    "synthetic_demo": True,
+                },
+                schema="hub",
+                timestamp=now_ts,
+            )
+            return {
+                "confirmed": True,
+                "operation_id": operation_id,
+                "enforcement_reference": audit_rec["event_id"],
+            }
+
+    def release_restriction(
+        self,
+        *,
+        account_token: str,
+        bank_id: str,
+        case_id: str,
+        operation_id: str,
+        analyst_id: str,
+        reason_code: str,
+        synthetic: bool,
+        data_dir: str | Path | None = None,
+    ) -> dict[str, Any]:
+        if not synthetic or bank_id not in SUPPORTED_BANKS:
+            return {"terminal_failure": True, "operation_id": operation_id}
+        self._ensure_lock_table(bank_id, data_dir)
+        paths = resolve_db_paths(data_dir)
+        now_ts = int(time.time())
+        with attached_transaction(
+            paths.bank_dbs[bank_id],
+            {"hub": paths.hub_db},
+            data_dir=data_dir,
+        ) as conn:
+            acct = conn.execute(
+                "SELECT account_id, restriction_status FROM main.accounts WHERE account_token = ? AND bank_id = ?",
+                (account_token, bank_id),
+            ).fetchone()
+            if acct is None:
+                return {"terminal_failure": True, "operation_id": operation_id}
+
+            lock = conn.execute(
+                "SELECT case_id, operation_id, status FROM main.account_restriction_locks WHERE account_token = ?",
+                (account_token,),
+            ).fetchone()
+            if lock is not None:
+                if (
+                    lock["status"] == "RELEASED"
+                    and lock["case_id"] == case_id
+                    and lock["operation_id"] == operation_id
+                ):
+                    return {
+                        "confirmed": True,
+                        "operation_id": operation_id,
+                        "enforcement_reference": f"sql_rel_{case_id}_{operation_id[:8]}",
+                    }
+                if lock["status"] == "RESTRICTED" and lock["case_id"] != case_id:
+                    return {"terminal_failure": True, "operation_id": operation_id}
+
+            conn.execute(
+                "UPDATE main.accounts SET restriction_status = 'ACTIVE' WHERE bank_id = ? AND account_token = ?",
+                (bank_id, account_token),
+            )
+            conn.execute(
+                """
+                INSERT INTO main.account_restriction_locks (
+                    account_token, bank_id, case_id, operation_id, status, updated_ts
+                ) VALUES (?, ?, ?, ?, 'RELEASED', ?)
+                ON CONFLICT(account_token) DO UPDATE SET
+                    bank_id = excluded.bank_id,
+                    case_id = excluded.case_id,
+                    operation_id = excluded.operation_id,
+                    status = excluded.status,
+                    updated_ts = excluded.updated_ts
+                """,
+                (account_token, bank_id, case_id, operation_id, now_ts),
+            )
+            audit_rec = append_audit_event(
+                conn,
+                actor_type="ANALYST",
+                actor_id=analyst_id,
+                action="ACCOUNT_RESTRICTION_RELEASED",
+                target_type="ACCOUNT",
+                target_id=account_token,
+                details={
+                    "bank_id": bank_id,
+                    "case_id": case_id,
+                    "operation_id": operation_id,
+                    "reason_code": reason_code,
+                    "restriction_status": "ACTIVE",
+                    "synthetic_demo": True,
+                },
+                schema="hub",
+                timestamp=now_ts,
+            )
+            return {
+                "confirmed": True,
+                "operation_id": operation_id,
+                "enforcement_reference": audit_rec["event_id"],
+            }

@@ -274,16 +274,16 @@ function SummaryValue({ label, value, bounds }) {
 }
 
 export default function LiveTrace({ authorization, onDataContextChange }) {
-  const [mode, setMode] = useState("MOCK");
+  const [mode, setMode] = useState("LIVE_SYNTHETIC");
   const [scenario, setScenario] = useState("SCN-06");
-  const [seedChoice, setSeedChoice] = useState("SCN06");
-  const [dataContext, setDataContext] = useState("ISOLATED_REPLAY");
-  const [accountToken, setAccountToken] = useState(SCN06_ACCOUNT);
-  const [seedTxnId, setSeedTxnId] = useState(SCN06_SEED);
-  const [startTs, setStartTs] = useState(String(SCN06_START));
-  const [startOrder, setStartOrder] = useState("1");
-  const [asOfTs, setAsOfTs] = useState(String(SCN06_END));
-  const [asOfOrder, setAsOfOrder] = useState("5");
+  const [seedChoice, setSeedChoice] = useState("SCENARIO");
+  const [dataContext, setDataContext] = useState("SCENARIO_REPLAY");
+  const [accountToken, setAccountToken] = useState("");
+  const [seedTxnId, setSeedTxnId] = useState(SCENARIO_SEEDS["SCN-06"]);
+  const [startTs, setStartTs] = useState("");
+  const [startOrder, setStartOrder] = useState("");
+  const [asOfTs, setAsOfTs] = useState("");
+  const [asOfOrder, setAsOfOrder] = useState("");
   const [trace, setTrace] = useState(null);
   const [lastTraceRequest, setLastTraceRequest] = useState(null);
   const [error, setError] = useState("");
@@ -293,7 +293,7 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
   const [evaluationLoading, setEvaluationLoading] = useState(false);
   const [replaySize, setReplaySize] = useState("5");
   const [cursor, setCursor] = useState(0);
-  const [replayTotal, setReplayTotal] = useState(MOCK_HOPS.length);
+  const [replayTotal, setReplayTotal] = useState(0);
   const [replayEvents, setReplayEvents] = useState([]);
   const [scenarioGeneration, setScenarioGeneration] = useState(null);
   const [scenarioRiskProvenance, setScenarioRiskProvenance] = useState("");
@@ -318,7 +318,7 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
     setRole("");
     setRoleError("");
     if (!authorization) return () => { active = false; };
-    api.audit({ verify_chain: false, limit: 1 }, authorization)
+    api.authMe(authorization)
       .then((result) => {
         if (active) setRole(result.authenticated_as?.role || "");
       })
@@ -393,7 +393,7 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
     pendingReplayOperation.current = null;
     pendingResetOperation.current = null;
     if (nextMode === "MOCK") {
-      setDataContext("ISOLATED_REPLAY");
+      setDataContext("MOCK_FIXTURES");
       setSeedChoice("SCN06");
       setAccountToken(SCN06_ACCOUNT);
       setSeedTxnId(SCN06_SEED);
@@ -511,11 +511,9 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
   }
 
   function stepMock(count) {
-    setCursor((current) => Math.min(MOCK_HOPS.length, current + count));
-    setReplayEvents((current) => {
-      const next = MOCK_HOPS.slice(0, Math.min(MOCK_HOPS.length, cursor + count));
-      return next;
-    });
+    const nextCursor = Math.min(MOCK_HOPS.length, cursor + count);
+    setCursor(nextCursor);
+    setReplayEvents(MOCK_HOPS.slice(0, nextCursor));
   }
 
   async function advanceReplay(replayMode) {
@@ -589,7 +587,7 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
     try {
       const maxEvents = replayMode === "step" ? 1 : Math.max(1, Math.min(MAX_REPLAY_EVENTS, Number(replaySize) || 1));
       const result = await api.replayStart(
-        { mode: replayMode, max_events: maxEvents, session_id: "track_c_live_trace" },
+        { mode: replayMode, max_events: maxEvents, session_id: "default_demo" },
         authorization,
       );
       setCursor(result.current_step);
@@ -654,7 +652,7 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
     }
     setReplayBusy(true);
     try {
-      const result = await api.replayReset({ session_id: "track_c_live_trace" }, authorization);
+      const result = await api.replayReset({ session_id: "default_demo" }, authorization);
       if (result.reset !== true) throw new Error("Replay reset was not confirmed by the server.");
       setCursor(0);
       setReplayTotal(5);
@@ -889,6 +887,11 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
         {mode === "LIVE_SYNTHETIC" && dataContext === "PRIMARY_SYNTHETIC" && (
           <div className="muted">Replay is unavailable in the primary banking context. Choose an isolated replay context.</div>
         )}
+        {mode === "LIVE_SYNTHETIC" && dataContext === "ISOLATED_REPLAY" && (
+          <div className="muted">
+            Isolated replay demonstrates authenticated ingestion (VALIDATED_PENDING_PROCESSING) and live XGBoost risk scoring without ledger settlement. Use Live synthetic scenarios (SCN-06) for settled cross-bank fund tracing.
+          </div>
+        )}
         {mode === "LIVE_SYNTHETIC" && dataContext === "SCENARIO_REPLAY" && (
           <div className="muted">Scenario replay advances one to five approved steps per request. A reset creates a new generation and preserves prior generation data.</div>
         )}
@@ -923,6 +926,16 @@ export default function LiveTrace({ authorization, onDataContextChange }) {
                 <span className="mono">{item.txn_id}</span>
                 {item.amount_paise != null && <span>{formatPaise(item.amount_paise)}</span>}
                 <span className="muted">{item.src_bank || item.from_bank} → {item.dst_bank || item.to_bank}</span>
+                {(item.ts != null || item.effective_ts != null) && (
+                  <span className="muted">{formatTimestamp(item.ts ?? item.effective_ts)}</span>
+                )}
+                {item.assessment && (
+                  <span className="muted">
+                    {item.assessment.available
+                      ? `XGB score ${Number(item.assessment.risk_score).toFixed(3)} · hist ${item.assessment.history_count ?? 0}${item.assessment.feature_coverage != null ? ` · cov ${(item.assessment.feature_coverage * 100).toFixed(0)}%` : ""}${item.assessment.assessment_incomplete ? " (incomplete)" : ""}${item.assessment.approved_reason_codes?.length ? ` · ${item.assessment.approved_reason_codes.map((r) => r.code).join(", ")}` : ""}`
+                      : `Model unavailable (${item.assessment.unavailable_reason || "unknown"})`}
+                  </span>
+                )}
               </div>
             ))}
           </div>

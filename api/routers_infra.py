@@ -33,7 +33,8 @@ from api.auth import (
 from api.bank_service import TransactionRejectedError, ingest_transaction
 from api.db import get_bank_connection, get_hub_connection, init_all_databases, resolve_db_paths
 from api.ledger import LedgerError, get_tokenized_edges
-from api.ml_service import ModelRiskAdapter, assess_account
+from api.ml_service import ModelRiskAdapter, assess_account, persist_risk_signal
+from api.trace_adapters import TrackCInterventionAdapter
 from api.replay import reset_replay, resolve_replay_dir, run_replay
 from api.scenario_replay import (
     ScenarioReplayError,
@@ -91,7 +92,7 @@ class SimulatedInterventionAdapter:
 # Exported hooks for downstream integration (never exposed as unsecured HTTP routes)
 INTEGRATION_HOOKS = {
     "risk_predictor": ModelRiskAdapter(),
-    "intervention_policy": SimulatedInterventionAdapter(),
+    "intervention_policy": TrackCInterventionAdapter(synthetic_data_mode="LIVE_SYNTHETIC"),
     "authorize_ledger_action": authorize_ledger_action,
     "get_tokenized_edges": get_tokenized_edges,
 }
@@ -212,24 +213,70 @@ def post_ingest_transaction(
             detail={"error": "ERR_PRIVACY_UNCONFIGURED", "detail": str(exc)},
         ) from exc
 
+    cutoff = min(res["ts"], int(time.time()))
     assessment = INTEGRATION_HOOKS["risk_predictor"].predict_risk(
         res["src_bank"],
         res["src_account_token"],
         {
-            "prediction_cutoff": min(res["ts"], int(time.time())),
+            "prediction_cutoff": cutoff,
             "transaction_id": res["txn_id"],
             "data_dir": data_dir,
         },
     )
+    is_replay_dir = _replay_dir(request) is not None and data_dir == _replay_dir(request)
+    signal_context = "ISOLATED_REPLAY" if is_replay_dir else "PRIMARY_SYNTHETIC"
+    if assessment.get("available") and not res["idempotent_replay"]:
+        signal_id = persist_risk_signal(
+            assessment,
+            bank_id=res["src_bank"],
+            account_token=res["src_account_token"],
+            token_version=res.get("token_version", "v1"),
+            prediction_cutoff=cutoff,
+            txn_id=res["txn_id"],
+            amount_paise=res["amount_paise"],
+            data_context=signal_context,
+            data_dir=data_dir,
+        )
+        if signal_id is not None:
+            assessment["risk_signal_id"] = signal_id
+
+    policy_adapter = INTEGRATION_HOOKS["intervention_policy"]
     if (
         assessment["available"]
         and not assessment["assessment_incomplete"]
         and not res["idempotent_replay"]
     ):
-        intervention = INTEGRATION_HOOKS["intervention_policy"].recommend_action(
+        edges = [
+            edge
+            for edge in get_tokenized_edges(bank_id=res["src_bank"], data_dir=data_dir)
+            if edge["src_token"] == res["src_account_token"]
+            or edge["dst_token"] == res["src_account_token"]
+        ]
+        intervention = policy_adapter.recommend_action(
             res["src_account_token"],
             assessment["risk_score"],
-            [],
+            edges,
+        )
+        intervention = {**intervention, "auto_settled": False}
+    elif (
+        assessment["available"]
+        and isinstance(policy_adapter, TrackCInterventionAdapter)
+        and not res["idempotent_replay"]
+    ):
+        edges = [
+            edge
+            for edge in get_tokenized_edges(bank_id=res["src_bank"], data_dir=data_dir)
+            if edge["src_token"] == res["src_account_token"]
+            or edge["dst_token"] == res["src_account_token"]
+        ]
+        intervention = policy_adapter.recommend_action(
+            res["src_account_token"],
+            None,
+            edges,
+            evidence_completeness="PARTIAL",
+            approved_reason_codes=assessment.get("approved_reason_codes", ()),
+            model_provenance=assessment.get("model_provenance"),
+            local_only_incomplete=True,
         )
         intervention = {**intervention, "auto_settled": False}
     else:
@@ -271,6 +318,20 @@ def post_ingest_transaction(
         "ts": res["ts"],
         "audit_event_id": res.get("audit_event_id"),
         "assessment": assessment,
+    }
+
+
+@infra_router.get("/auth/me")
+def get_authenticated_identity(
+    identity: AnalystIdentity = Depends(require_auditor_or_analyst),
+) -> dict[str, Any]:
+    """Return verified server-side identity and role for active session checks."""
+    return {
+        "authenticated_as": {
+            "analyst_id": identity.analyst_id,
+            "role": identity.role,
+        },
+        "synthetic_prototype": True,
     }
 
 

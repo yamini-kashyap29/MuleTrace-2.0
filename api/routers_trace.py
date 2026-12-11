@@ -432,10 +432,17 @@ def _signal_for_token(
 
     conn = get_hub_connection(data_dir)
     try:
+        cols = {item[1] for item in conn.execute("PRAGMA table_info(risk_signals)").fetchall()}
+        has_ext = {"txn_id", "model_name", "model_version", "evidence_source", "evidence_completeness", "history_completeness"} <= cols
+        ext_select = (
+            ", txn_id, model_name, model_version, evidence_source, evidence_completeness, history_completeness"
+            if has_ext
+            else ""
+        )
         row = conn.execute(
-            """
+            f"""
             SELECT signal_id, account_token, token_version, bank_id, ts_bucket,
-                   risk_score, typology_flags_json
+                   risk_score, typology_flags_json{ext_select}
             FROM risk_signals
             WHERE account_token = ? AND bank_id = ? AND ts_bucket <= ?
             ORDER BY ts_bucket DESC, signal_id DESC LIMIT 1
@@ -444,6 +451,13 @@ def _signal_for_token(
         ).fetchone()
         if row is None:
             return {}
+        provenance = None
+        if has_ext and (row["model_name"] or row["model_version"] or row["evidence_source"]):
+            provenance = {
+                k: str(row[k])
+                for k in ("model_name", "model_version", "evidence_source")
+                if row[k]
+            }
         return {
             "signal_id": (
                 row["signal_id"]
@@ -456,11 +470,20 @@ def _signal_for_token(
             "token_version": row["token_version"],
             "observation_ts": row["ts_bucket"],
             "score": row["risk_score"],
+            "txn_id": row["txn_id"] if has_ext else None,
             "approved_reason_codes": _reason_codes(row["typology_flags_json"]),
-            "propagation_included": None,
-            "evidence_completeness": "UNKNOWN",
-            "history_completeness": "UNKNOWN",
-            "model_provenance": None,
+            "propagation_included": False if has_ext and row["model_name"] else None,
+            "evidence_completeness": (
+                row["evidence_completeness"]
+                if has_ext and row["evidence_completeness"] in ("COMPLETE", "PARTIAL", "UNKNOWN")
+                else "UNKNOWN"
+            ),
+            "history_completeness": (
+                row["history_completeness"]
+                if has_ext and row["history_completeness"] in ("COMPLETE", "PARTIAL", "UNKNOWN")
+                else "UNKNOWN"
+            ),
+            "model_provenance": provenance,
             "synthetic_data_mode": "LIVE_SYNTHETIC",
         }
     finally:
@@ -477,6 +500,7 @@ def _trusted_risk(
     scenario_id: str | None = None,
     as_of_ts: int | None = None,
     as_of_order: int | None = None,
+    data_dir: Path | None = None,
 ) -> dict[str, Any]:
     if data_context == "MOCK_FIXTURES":
         score = signal.get("score")
@@ -497,7 +521,11 @@ def _trusted_risk(
                 "Configured risk provider does not implement predict_risk.",
                 503,
             )
-        context: dict[str, Any] = {"data_context": data_context}
+        context: dict[str, Any] = {
+            "data_context": data_context,
+            "data_dir": data_dir,
+            "as_of_ts": as_of_ts,
+        }
         if data_context == "SCENARIO_REPLAY":
             context.update(
                 {
@@ -559,6 +587,7 @@ def _trusted_risk(
                     "observation_ts": result.get("observation_ts"),
                     "observation_order": result.get("observation_order"),
                     "propagation_included": result.get("propagation_included"),
+                    "local_only_incomplete": bool(result.get("local_only_incomplete", False)),
                 }
     if data_context == "SCENARIO_REPLAY":
         if signal.get("score") is not None:
@@ -695,13 +724,20 @@ def get_hub_signals(
     else:
         conn = get_hub_connection(data_dir)
         try:
+            cols = {item[1] for item in conn.execute("PRAGMA table_info(risk_signals)").fetchall()}
+            has_ext = {"txn_id", "model_name", "model_version", "evidence_source", "evidence_completeness", "history_completeness"} <= cols
+            ext_select = (
+                ", txn_id, model_name, model_version, evidence_source, evidence_completeness, history_completeness"
+                if has_ext
+                else ""
+            )
             where = "WHERE account_token = ?" if account_token else ""
             params: tuple[Any, ...] = (account_token,) if account_token else ()
             total = int(conn.execute(f"SELECT COUNT(*) FROM risk_signals {where}", params).fetchone()[0])
             rows = conn.execute(
                 f"""
                 SELECT signal_id, account_token, token_version, bank_id, ts_bucket,
-                       risk_score, typology_flags_json
+                       risk_score, typology_flags_json{ext_select}
                 FROM risk_signals {where}
                 ORDER BY ts_bucket DESC, signal_id
                 LIMIT ? OFFSET ?
@@ -721,11 +757,28 @@ def get_hub_signals(
                     "bank": row["bank_id"],
                     "observation_ts": row["ts_bucket"],
                     "score": row["risk_score"],
-                    "model_provenance": None,
+                    "txn_id": row["txn_id"] if has_ext else None,
+                    "model_provenance": (
+                        {
+                            k: str(row[k])
+                            for k in ("model_name", "model_version", "evidence_source")
+                            if row[k]
+                        }
+                        if has_ext and (row["model_name"] or row["model_version"] or row["evidence_source"])
+                        else None
+                    ),
                     "approved_reason_codes": _reason_codes(row["typology_flags_json"]),
-                    "propagation_included": None,
-                    "evidence_completeness": "UNKNOWN",
-                    "history_completeness": "UNKNOWN",
+                    "propagation_included": False if has_ext and row["model_name"] else None,
+                    "evidence_completeness": (
+                        row["evidence_completeness"]
+                        if has_ext and row["evidence_completeness"] in ("COMPLETE", "PARTIAL", "UNKNOWN")
+                        else "UNKNOWN"
+                    ),
+                    "history_completeness": (
+                        row["history_completeness"]
+                        if has_ext and row["history_completeness"] in ("COMPLETE", "PARTIAL", "UNKNOWN")
+                        else "UNKNOWN"
+                    ),
                     "synthetic_data_mode": "LIVE_SYNTHETIC",
                 }
                 for row in rows
@@ -790,6 +843,7 @@ def evaluate_intervention(
         scenario_id=body.scenario_id,
         as_of_ts=body.as_of_ts,
         as_of_order=body.as_of_order,
+        data_dir=data_dir,
     )
     exact_amount, lower_bound, upper_bound, amount_mode = _target_amount(trace_result, token)
     synthetic_mode = "MOCK" if body.data_context == "MOCK_FIXTURES" else "LIVE_SYNTHETIC"
@@ -810,6 +864,7 @@ def evaluate_intervention(
             model_provenance=trusted["provenance"],
             as_of_ts=body.as_of_ts,
             synthetic_data_mode=synthetic_mode,
+            local_only_incomplete=bool(trusted.get("local_only_incomplete", False)),
         )
     except ValueError as exc:
         raise _http_error("ERR_INVALID_POLICY_EVIDENCE", str(exc), 422) from exc
@@ -1057,6 +1112,9 @@ def post_intervention_decision(
             "detail": "A MOCK adapter cannot enforce in a live synthetic data context.",
             "synthetic_demo": True,
         }
+    adapter_kwargs: dict[str, Any] = {}
+    if getattr(adapter, "accepts_data_dir", False):
+        adapter_kwargs["data_dir"] = data_dir
     try:
         if body.decision == "APPROVE":
             raw_ack = adapter.apply_restriction(
@@ -1066,6 +1124,7 @@ def post_intervention_decision(
                 operation_id=body.operation_id,
                 analyst_id=identity.analyst_id,
                 synthetic=True,
+                **adapter_kwargs,
             )
         else:
             raw_ack = adapter.release_restriction(
@@ -1076,6 +1135,7 @@ def post_intervention_decision(
                 analyst_id=identity.analyst_id,
                 reason_code=body.reason_code,
                 synthetic=True,
+                **adapter_kwargs,
             )
     except Exception as exc:
         raise HTTPException(

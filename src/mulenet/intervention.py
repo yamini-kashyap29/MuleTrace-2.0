@@ -189,6 +189,7 @@ def evaluate_policy(
     model_provenance: Mapping[str, Any] | None = None,
     thresholds: PolicyThresholds = DEFAULT_POLICY_THRESHOLDS,
     synthetic_data_mode: SyntheticDataMode = "MOCK",
+    local_only_incomplete: bool = False,
 ) -> dict[str, Any]:
     """Evaluate a recommendation without accessing or mutating financial state.
 
@@ -290,6 +291,16 @@ def evaluate_policy(
                     "RECOMMEND_LIEN was capped at RESTRICT because required evidence was missing: "
                     + ", ".join(gate_failures)
                     + "."
+                )
+        if local_only_incomplete and evidence_completeness == "PARTIAL" and propagated is None:
+            if level in ("RESTRICT", "RECOMMEND_LIEN"):
+                level = "VERIFY"
+                adjustments.append(
+                    "High severity capped at VERIFY for incomplete local evidence"
+                )
+                limitations.append(
+                    "Local model evidence is incomplete without graph or propagated corroboration; "
+                    "restriction or lien requires complete corroborating evidence."
                 )
 
         if level in ("RESTRICT", "RECOMMEND_LIEN"):

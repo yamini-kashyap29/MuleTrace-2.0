@@ -134,7 +134,10 @@ def _load_source_data(
         acc, tx = _deterministic_fixture()
         return acc, (tx.head(tx_limit) if tx_limit is not None else tx), "deterministic_fixture"
 
-    acc = pd.read_csv(acc_file, usecols=["account_id", "bank", "kind"])
+    acc = pd.read_csv(
+        acc_file,
+        usecols=lambda col: col in {"account_id", "bank", "kind", "opened_ts", "kyc_score"},
+    )
     if tx_file.exists():
         tx = pd.read_parquet(
             tx_file,
@@ -189,8 +192,12 @@ def initialize_banking_databases(
         bank_of[acct_id] = bank_id
         token_of[acct_id] = tok
         bal = SYNTHETIC_OPENING_BALANCE_PAISE.get(kind, DEFAULT_SYNTHETIC_BALANCE_PAISE)
+        raw_opened = getattr(row, "opened_ts", None)
+        opened_ts = int(raw_opened) if pd.notna(raw_opened) else None
+        raw_kyc = getattr(row, "kyc_score", None)
+        kyc_score = float(raw_kyc) if pd.notna(raw_kyc) else None
         account_rows_by_bank[bank_id].append(
-            (acct_id, bank_id, bal, 0, "ACTIVE", tok, token_version, 1)
+            (acct_id, bank_id, bal, 0, "ACTIVE", tok, token_version, 1, opened_ts, kyc_score)
         )
 
     scenario_account_rows: dict[str, list[tuple]] = {b: [] for b in BANK_ORDER}
@@ -277,8 +284,9 @@ def initialize_banking_databases(
                 """
                 INSERT OR IGNORE INTO accounts (
                     account_id, bank_id, balance_paise, reserved_paise,
-                    restriction_status, account_token, token_version, is_synthetic_balance
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    restriction_status, account_token, token_version, is_synthetic_balance,
+                    opened_ts, kyc_score
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 account_rows_by_bank[bank],
             )
