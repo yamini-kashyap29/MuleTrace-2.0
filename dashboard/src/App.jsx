@@ -5,6 +5,7 @@ import BankHome from "./bank/BankHome.jsx";
 import PaymentsPage from "./bank/PaymentsPage.jsx";
 import SecurityChecks from "./bank/SecurityChecks.jsx";
 import { InvestigationPage, AuditPage } from "./investigation/index.js";
+import { createEventPoller } from "./shared/demoApi.js";
 
 const NAV_ITEMS = [
   { path: "/bank", label: "Overview", icon: "home" },
@@ -13,6 +14,18 @@ const NAV_ITEMS = [
   { path: "/bank/analytics", label: "Technical analytics", icon: "analytics" },
   { path: "/bank/investigate", label: "Investigation", icon: "investigate" },
   { path: "/bank/audit", label: "Audit", icon: "audit" },
+];
+const INVESTIGATION_API_METHODS = [
+  "getScenarioStatus",
+  "resetScenario",
+  "stepScenario",
+  "getScenarioTrace",
+  "evaluateScenario",
+  "getCase",
+  "decideCase",
+  "holdTransaction",
+  "releaseTransaction",
+  "getAudit",
 ];
 
 function routeFromHash() {
@@ -38,7 +51,50 @@ function Icon({ name }) {
   );
 }
 
-function PairPhone({ demoApi }) {
+function OperatorAccess({ status, error, onLogin }) {
+  const [operatorToken, setOperatorToken] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    const token = operatorToken;
+    setOperatorToken("");
+    await onLogin(token);
+  }
+
+  return (
+    <section className="mt-card mt-operator-access" aria-labelledby="operator-access-title">
+      <div>
+        <p className="mt-eyebrow">SECURE OPERATOR ACCESS</p>
+        <h2 id="operator-access-title">
+          {status === "checking" ? "Checking gateway access…" : "Sign in to the demo gateway"}
+        </h2>
+        <p className="mt-muted-copy">
+          Use the configured local demo-operator token. It is sent only to the gateway and is not saved.
+        </p>
+      </div>
+      {status !== "checking" && (
+        <form onSubmit={submit} className="mt-operator-form">
+          <label htmlFor="operator-token">Demo operator token</label>
+          <input
+            id="operator-token"
+            type="password"
+            autoComplete="off"
+            value={operatorToken}
+            onChange={(event) => setOperatorToken(event.target.value)}
+            required
+          />
+          <button type="submit" className="mt-button" disabled={status === "signing-in"}>
+            {status === "signing-in" ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      )}
+      {error && <p className="mt-inline-error" role="alert">{error}</p>}
+      {!error && status === "checking" && <p className="mt-muted-copy">Connecting to the gateway…</p>}
+    </section>
+  );
+}
+
+function PairPhone({ demoApi, enabled, onSessionCreated }) {
   const [pairing, setPairing] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -53,9 +109,9 @@ function PairPhone({ demoApi }) {
       pairingUrlInvalid = true;
     }
   }
-  const qrDataUrl = typeof pairing?.qr_data_url === "string"
-    && /^data:image\/(?:png|jpeg|webp);base64,/i.test(pairing.qr_data_url)
-    ? pairing.qr_data_url
+  const qrDataUrl = typeof pairing?.pairing_qr_svg === "string"
+    && /^\s*<svg(?:\s|>)/i.test(pairing.pairing_qr_svg)
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.pairing_qr_svg)}`
     : null;
 
   async function createPairing() {
@@ -65,10 +121,11 @@ function PairPhone({ demoApi }) {
     setPairing(null);
     try {
       const result = await demoApi.createSession();
-      if (!result || typeof result !== "object") {
-        throw new TypeError("The gateway returned an invalid pairing response.");
+      if (!result || typeof result.session_id !== "string" || !result.session_id) {
+        throw new TypeError("The gateway returned an invalid pairing session.");
       }
       setPairing(result);
+      onSessionCreated(result.session_id);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Phone pairing could not be created.");
     } finally {
@@ -79,7 +136,7 @@ function PairPhone({ demoApi }) {
   return (
     <>
       <button className="mt-button secondary mt-pair-button" type="button"
-        disabled={!demoApi || typeof demoApi.createSession !== "function" || loading}
+        disabled={!enabled || !demoApi || typeof demoApi.createSession !== "function" || loading}
         onClick={createPairing}>
         {loading ? "Creating link…" : "Pair phone"}
       </button>
@@ -124,13 +181,15 @@ function mergeEvents(previous, incoming) {
 export default function App({ demoApi = null }) {
   const [route, setRoute] = useState(routeFromHash);
   const [workspace, setWorkspace] = useState(null);
+  const [operatorStatus, setOperatorStatus] = useState(demoApi ? "checking" : "required");
+  const [operatorError, setOperatorError] = useState("");
   const [events, setEvents] = useState([]);
   const [connection, setConnection] = useState("disconnected");
   const [loadError, setLoadError] = useState("");
   const [selectedPaymentId, setSelectedPaymentId] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const lastSequence = useRef(0);
-  const activeSessionId = useRef("");
+  const [sessionId, setSessionId] = useState("");
 
   useEffect(() => {
     const updateRoute = () => setRoute(routeFromHash());
@@ -139,84 +198,129 @@ export default function App({ demoApi = null }) {
   }, []);
 
   useEffect(() => {
-    if (!demoApi) {
+    if (!demoApi || typeof demoApi.bankSummary !== "function") {
+      setOperatorStatus("required");
+      setOperatorError("The shared demo gateway client is unavailable.");
       setWorkspace(null);
-      setEvents([]);
-      setConnection("disconnected");
-      setLoadError("");
-      activeSessionId.current = "";
-      lastSequence.current = 0;
       return undefined;
     }
-    if (
-      typeof demoApi.session !== "function"
-      || typeof demoApi.payments !== "function"
-      || typeof demoApi.events !== "function"
-      || typeof demoApi.bankSummary !== "function"
-    ) {
+    let active = true;
+    demoApi.bankSummary().then((bankSummary) => {
+      if (!active) return;
+      setWorkspace((current) => ({ ...current, bankSummary }));
+      setOperatorStatus("authenticated");
+      setOperatorError("");
+    }).catch((error) => {
+      if (!active) return;
+      setOperatorStatus("required");
+      setOperatorError(error instanceof Error ? error.message : "The demo gateway could not be reached.");
+    });
+    return () => { active = false; };
+  }, [demoApi]);
+
+  useEffect(() => {
+    if (!demoApi || operatorStatus !== "authenticated") {
       setConnection("disconnected");
-      setLoadError("The shared demo API client does not yet expose the required bank session methods.");
+      setEvents([]);
+      setLoadError("");
+      return undefined;
+    }
+    if (typeof demoApi.getSession !== "function"
+      || typeof demoApi.getPayments !== "function"
+      || typeof demoApi.getEvents !== "function") {
+      setConnection("error");
+      setLoadError("The shared gateway client does not expose the documented session methods.");
       return undefined;
     }
 
     let active = true;
-    let timer;
-    const load = async () => {
-      if (document.visibilityState === "hidden") return;
-      try {
-        const session = await demoApi.session();
-        if (typeof session?.session_id !== "string" || !session.session_id) {
-          throw new TypeError("The shared gateway returned no active session identifier.");
-        }
-        if (activeSessionId.current && activeSessionId.current !== session.session_id) {
-          lastSequence.current = 0;
-          setEvents([]);
-        }
-        activeSessionId.current = session.session_id;
-        const [paymentsResult, eventResult, bankSummary] = await Promise.all([
-          demoApi.payments(),
-          demoApi.events({ after: lastSequence.current }),
-          demoApi.bankSummary(),
-        ]);
+    setConnection("connecting");
+    const poller = createEventPoller({
+      client: demoApi,
+      sessionId: sessionId || null,
+      initialCursor: lastSequence.current,
+      onReconcile: ({ session, payments: paymentResult }) => {
         if (!active) return;
-        const incomingEvents = normalizeItems(eventResult, ["items", "events"]);
-        if (incomingEvents.some((event) => event?.session_id !== session.session_id || !Number.isSafeInteger(event.seq))) {
-          throw new TypeError("The shared gateway returned an event outside the active session contract.");
-        }
-        if (Number.isSafeInteger(eventResult?.cursor)) lastSequence.current = eventResult.cursor;
-        for (const event of incomingEvents) {
-          if (Number.isSafeInteger(event?.seq)) {
-            lastSequence.current = Math.max(lastSequence.current, event.seq);
-          }
-        }
-        setEvents((current) => mergeEvents(current, incomingEvents));
-        setWorkspace({
+        setWorkspace((current) => ({
+          ...current,
           session,
-          payments: normalizeItems(paymentsResult, ["items", "payments"]),
-          bankSummary,
-        });
+          payments: normalizeItems(paymentResult, ["payments", "items"]),
+        }));
         setConnection("connected");
         setLoadError("");
-      } catch (error) {
+      },
+      onEvents: (_merged, incoming, cursor) => {
+        if (!active) return;
+        lastSequence.current = cursor;
+        setEvents((current) => mergeEvents(current, incoming));
+      },
+      onError: (error) => {
         if (!active) return;
         setConnection("error");
-        setLoadError(error instanceof Error ? error.message : "The demo service could not be reached.");
+        setLoadError(error.message);
+      },
+      onExpired: (error) => {
+        if (!active) return;
+        setConnection("error");
+        setLoadError(error.message);
+        if (error.status === 401) {
+          setOperatorStatus("required");
+          setOperatorError(error.message);
+        } else {
+          setSessionId("");
+          lastSequence.current = 0;
+        }
+      },
+    });
+    poller.start();
+    demoApi.bankSummary().then((bankSummary) => {
+      if (active) setWorkspace((current) => ({ ...current, bankSummary }));
+    }).catch((error) => {
+      if (active) {
+        setLoadError(error instanceof Error ? error.message : "Bank aggregates are unavailable.");
       }
-    };
-
-    const poll = () => {
-      void load().finally(() => {
-        if (active) timer = window.setTimeout(poll, 1500);
-      });
-    };
-    void load().finally(() => {
-      if (active) timer = window.setTimeout(poll, 1500);
     });
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      poller.stop();
     };
-  }, [demoApi, refreshKey]);
+  }, [demoApi, operatorStatus, sessionId, refreshKey]);
+
+  async function login(operatorToken) {
+    if (!demoApi || !operatorToken || operatorStatus === "signing-in") return;
+    setOperatorStatus("signing-in");
+    setOperatorError("");
+    try {
+      await demoApi.operatorLogin(operatorToken);
+      const bankSummary = await demoApi.bankSummary();
+      setWorkspace((current) => ({ ...current, bankSummary }));
+      setOperatorStatus("authenticated");
+    } catch (error) {
+      setOperatorStatus("required");
+      setOperatorError(error instanceof Error ? error.message : "Operator sign-in failed.");
+    }
+  }
+
+  async function logout() {
+    try {
+      await demoApi.operatorLogout();
+      setOperatorStatus("required");
+      setOperatorError("");
+      setSessionId("");
+      setWorkspace(null);
+      setEvents([]);
+      lastSequence.current = 0;
+    } catch (error) {
+      setOperatorError(error instanceof Error ? error.message : "Operator sign-out failed.");
+    }
+  }
+
+  function handleSessionCreated(nextSessionId) {
+    setSessionId(nextSessionId);
+    setEvents([]);
+    lastSequence.current = 0;
+    setSelectedPaymentId("");
+  }
 
   const payments = workspace?.payments || [];
   const selectedPayment = useMemo(
@@ -233,10 +337,13 @@ export default function App({ demoApi = null }) {
     onRefresh: () => setRefreshKey((value) => value + 1),
     session: workspace?.session || null,
     bankSummary: workspace?.bankSummary || null,
-    demoApi,
+    demoApi: operatorStatus === "authenticated" ? demoApi : null,
   };
   const activeItem = NAV_ITEMS.find((item) => item.path === route) || NAV_ITEMS[0];
-  const activeDemoApi = connection === "connected" ? demoApi : null;
+  const activeDemoApi = operatorStatus === "authenticated" ? demoApi : null;
+  const investigationApiReady = INVESTIGATION_API_METHODS.every(
+    (method) => typeof activeDemoApi?.[method] === "function",
+  );
 
   function navigate(path) {
     window.location.hash = path;
@@ -271,10 +378,17 @@ export default function App({ demoApi = null }) {
           <div className="mt-mobile-brand"><Icon name="bank" /><strong>MuleTrace</strong></div>
           <div className="mt-breadcrumb">Bank operations <span>/</span> {activeItem.label}</div>
           <div className="mt-topbar-actions">
-            <PairPhone demoApi={demoApi} />
+            <PairPhone
+              demoApi={demoApi}
+              enabled={operatorStatus === "authenticated"}
+              onSessionCreated={handleSessionCreated}
+            />
+            {operatorStatus === "authenticated" && (
+              <button type="button" className="mt-text-button" onClick={logout}>Sign out</button>
+            )}
             <div className={`mt-connection status-${connection}`} role="status">
               <i />
-              {connection === "connected" ? "Connected" : connection === "error" ? "Connection issue" : "Gateway not connected"}
+              {connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting" : connection === "error" ? "Connection issue" : "Gateway not connected"}
             </div>
           </div>
         </header>
@@ -283,6 +397,9 @@ export default function App({ demoApi = null }) {
             <span>{loadError}</span>
             <button type="button" onClick={pageProps.onRefresh}>Retry</button>
           </div>
+        )}
+        {operatorStatus !== "authenticated" && (
+          <OperatorAccess status={operatorStatus} error={operatorError} onLogin={login} />
         )}
         {!demoApi && (
           <div className="mt-integration-notice" role="status">
@@ -295,15 +412,27 @@ export default function App({ demoApi = null }) {
           {route === "/bank" && <BankHome {...pageProps} onNavigate={navigate} />}
           {route === "/bank/payments" && <PaymentsPage {...pageProps} />}
           {route === "/bank/alerts" && <AlertsPage {...pageProps} />}
-          {route === "/bank/analytics" && <AnalyticsPage />}
-          {route === "/bank/investigate" && (
+          {route === "/bank/analytics" && <AnalyticsPage demoApi={activeDemoApi} />}
+          {route === "/bank/investigate" && activeDemoApi && !investigationApiReady && (
+            <IntegrationRoute title="Investigation" owner="Investigation gateway adapter pending">
+              The current shared gateway exposes payment-session APIs, but not the scenario, case, intervention,
+              or audit routes required here. No investigation data or actions are simulated.
+            </IntegrationRoute>
+          )}
+          {route === "/bank/investigate" && (!activeDemoApi || investigationApiReady) && (
             <InvestigationPage
               sessionId={workspace?.session?.session_id || null}
               selectedPaymentId={selectedPaymentId || null}
               apiClient={activeDemoApi}
             />
           )}
-          {route === "/bank/audit" && (
+          {route === "/bank/audit" && activeDemoApi && typeof activeDemoApi.getAudit !== "function" && (
+            <IntegrationRoute title="Audit" owner="Audit gateway adapter pending">
+              The current shared gateway does not publish an audit-read route. This view remains unavailable until
+              the agreed investigation adapter is integrated.
+            </IntegrationRoute>
+          )}
+          {route === "/bank/audit" && (!activeDemoApi || typeof activeDemoApi.getAudit === "function") && (
             <AuditPage
               sessionId={workspace?.session?.session_id || null}
               selectedPaymentId={selectedPaymentId || null}
@@ -313,7 +442,7 @@ export default function App({ demoApi = null }) {
             />
           )}
 
-          {route === "/bank" && <SecurityChecks demoApi={demoApi} />}
+          {route === "/bank" && operatorStatus === "authenticated" && <SecurityChecks demoApi={demoApi} />}
         </main>
       </div>
     </div>

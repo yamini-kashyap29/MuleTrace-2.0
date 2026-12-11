@@ -19,7 +19,7 @@ export function useInvestigationSession({ sessionId, apiClient }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getEvents({ sessionId, after: cursor });
+      const res = await apiClient.getEvents(cursor, { sessionId });
       const incoming = Array.isArray(res?.events)
         ? res.events
         : Array.isArray(res?.items)

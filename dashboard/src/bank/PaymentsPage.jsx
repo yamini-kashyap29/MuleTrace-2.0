@@ -24,6 +24,7 @@ export default function PaymentsPage({
   selectedPaymentId,
   onSelectPayment,
   onNavigate,
+  session,
   demoApi,
 }) {
   const [bankFilter, setBankFilter] = useState("All banks");
@@ -37,7 +38,7 @@ export default function PaymentsPage({
   const scenarioEvents = events.filter((event) => event.context === "SCENARIO_REPLAY");
 
   function renderTable(items, scenario = false) {
-    if (!items.length) return <div className="mt-empty-state">{scenario ? "No scenario payment records are available." : "No live payments match this filter."}</div>;
+    if (!items.length) return <div className="mt-empty-state">{scenario ? "No scenario payment records are available." : !session?.session_id ? "Pair a synthetic customer phone to create a demo session." : "No live payments match this filter."}</div>;
     return (
       <div className="mt-table-wrap">
         <table className="mt-table">
@@ -94,7 +95,7 @@ export default function PaymentsPage({
 
       {selectedPayment && (
         <div className="mt-selected-payment">
-          <AssessmentCard payment={selectedPayment} demoApi={demoApi} />
+          <AssessmentCard payment={selectedPayment} demoApi={demoApi} sessionId={session?.session_id} />
           {selectedPayment.context === "PRIMARY_SYNTHETIC" && selectedPayment.status !== "SETTLED" && (
             <div className="mt-callout">
               <strong>Trace not available for this payment</strong>

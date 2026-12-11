@@ -1,47 +1,47 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demoApi } from "../src/shared/demoApi.js";
+import { createDemoApiClient } from "../src/shared/demoApi.js";
 
-test("shared demo client uses the documented session and event routes", async () => {
+test("shared demo client uses the documented session-scoped routes", async () => {
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url, options });
-    return new Response(JSON.stringify({ session_id: "session-1", seq: 0 }), {
+    return new Response(JSON.stringify({ session_id: "session-1", events: [], payments: [] }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   };
 
-  await demoApi.session();
-  await demoApi.events({ after: 7 });
+  const demoApi = createDemoApiClient();
+  await demoApi.getSession("session-1");
+  await demoApi.getEvents(7, { sessionId: "session-1" });
+  await demoApi.getPayments("session-1");
 
-  assert.equal(calls[0].url, "/demo/v1/session");
-  assert.equal(calls[1].url, "/demo/v1/events?after=7");
+  assert.equal(calls[0].url, "/demo/v1/session?session_id=session-1");
+  assert.equal(calls[1].url, "/demo/v1/events?after=7&limit=100&session_id=session-1");
+  assert.equal(calls[2].url, "/demo/v1/payments?session_id=session-1");
   assert.equal(calls[1].options.credentials, "same-origin");
+  assert.equal(calls[1].options.headers["X-Requested-With"], "MuleTraceDemo");
 });
 
-test("shared demo client forwards scenario and security mutations", async () => {
+test("shared demo client uses operator login and security demo contracts", async () => {
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url, options });
-    return new Response(JSON.stringify({ status: "ok" }), {
+    return new Response(JSON.stringify({ authenticated: true, outcome: "ACCEPTED_PENDING" }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   };
 
-  await demoApi.securityDemo({ kind: "VALID", operation_id: "op-1" });
-  await demoApi.stepScenario("SCN-06", {
-    operation_id: "op-2",
-    expected_generation: 1,
-    expected_step: 0,
-  });
-  await demoApi.decideCase("case-1", { decision: "APPROVE" });
+  const demoApi = createDemoApiClient();
+  await demoApi.operatorLogin("local-demo-token");
+  await demoApi.securityDemo({ kind: "VALID", operationId: "op-1" });
 
-  assert.equal(calls[0].url, "/demo/v1/security-demo");
-  assert.equal(calls[0].options.method, "POST");
-  assert.equal(calls[1].url, "/demo/v1/scenarios/SCN-06/step");
-  assert.equal(calls[2].url, "/demo/v1/cases/case-1/decision");
+  assert.equal(calls[0].url, "/demo/v1/operator/login");
+  assert.deepEqual(JSON.parse(calls[0].options.body), { operator_token: "local-demo-token" });
+  assert.equal(calls[1].url, "/demo/v1/security-demo");
+  assert.deepEqual(JSON.parse(calls[1].options.body), { kind: "VALID", operation_id: "op-1" });
 });
 
 test("shared demo client preserves documented JSON errors", async () => {
@@ -54,8 +54,9 @@ test("shared demo client preserves documented JSON errors", async () => {
     headers: { "content-type": "application/json" },
   });
 
+  const demoApi = createDemoApiClient();
   await assert.rejects(
-    demoApi.stepScenario("SCN-06", {}),
+    demoApi.getEvents(0),
     (error) => error.code === "STALE_GENERATION"
       && error.status === 409
       && error.retryable === false,

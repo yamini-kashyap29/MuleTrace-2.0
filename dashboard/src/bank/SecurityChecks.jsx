@@ -28,7 +28,6 @@ export default function SecurityChecks({ demoApi }) {
     try {
       const response = await demoApi.securityDemo({
         kind,
-        operation_id: crypto.randomUUID(),
       });
       setResults((current) => ({ ...current, [kind]: { response, error: "" } }));
     } catch (error) {

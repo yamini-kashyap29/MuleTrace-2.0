@@ -17,7 +17,7 @@ function EvidenceAvailability({ label, item }) {
     </div>
   );
 }
-export default function AssessmentCard({ payment, demoApi }) {
+export default function AssessmentCard({ payment, demoApi, sessionId }) {
   const [explanation, setExplanation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ export default function AssessmentCard({ payment, demoApi }) {
     setLoading(true);
     setError("");
     try {
-      setExplanation(await demoApi.explainPayment(payment.payment_id));
+      setExplanation(await demoApi.explainPayment(payment.payment_id, { sessionId }));
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Explanation is unavailable.");
     } finally {

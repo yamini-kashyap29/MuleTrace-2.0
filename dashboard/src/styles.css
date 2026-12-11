@@ -318,6 +318,11 @@ button.secondary-act { background: var(--panel-2); color: var(--text); border: 1
 .mt-mobile-brand { display: none; align-items: center; gap: 8px; color: #102c50; }
 .mt-mobile-brand svg { color: #1673b5; }
 .mt-content { flex: 1; overflow: visible; padding: 27px 34px 42px; }
+.mt-operator-access { display: grid; max-width: 680px; gap: 16px; margin: 32px auto; }
+.mt-operator-access h2 { margin: 0; }
+.mt-operator-form { display: grid; max-width: 420px; gap: 8px; }
+.mt-operator-form label { color: #435b76; font-size: 11px; font-weight: 700; }
+.mt-operator-form input { min-height: 38px; padding: 8px 10px; border: 1px solid #cbd8e5; border-radius: 7px; color: var(--mt-ink); font: inherit; }
 .mt-page { display: grid; max-width: 1480px; gap: 18px; margin: 0 auto; }
 .mt-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin: 0 0 1px; }
 .mt-page-heading h1 { margin: 0; font-size: clamp(24px, 2.4vw, 32px); line-height: 1.18; letter-spacing: -.8px; }

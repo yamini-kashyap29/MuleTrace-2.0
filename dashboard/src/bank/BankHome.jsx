@@ -69,13 +69,13 @@ export default function BankHome({
           </p>
         </div>
         <span className={`mt-badge ${connection === "connected" ? "success" : "neutral"}`}>
-          <i />{connection === "connected" ? "Session connected" : "Waiting for session"}
+          <i />{connection !== "connected" ? "Gateway unavailable" : session?.session_id ? "Demo session active" : "Gateway connected · no session"}
         </span>
       </div>
 
       <div className="mt-metric-grid">
-        <Metric label="Payments this session" value={connection === "connected" ? sessionPayments.length : "—"} note={connection === "connected" ? "Primary synthetic payments" : "Session data unavailable"} icon="payments" />
-        <Metric label="Needs review" value={connection === "connected" ? reviewCount : "—"} note={connection === "connected" ? "Backend notices in this session" : "Session data unavailable"} icon="review" />
+        <Metric label="Payments this session" value={session?.session_id ? sessionPayments.length : "—"} note={session?.session_id ? "Primary synthetic payments" : "Pair a phone to start a session"} icon="payments" />
+        <Metric label="Needs review" value={session?.session_id ? reviewCount : "—"} note={session?.session_id ? "Backend notices in this session" : "No active demo session"} icon="review" />
         <Metric label="Active investigations" value={connection === "connected" ? (cases.size || "0") : "—"} note={connection !== "connected" ? "Session data unavailable" : cases.size ? "Scenario case updates received" : "No case updates received"} icon="investigate" />
         <Metric label="Bank aggregates" value={bankRows.length ? `${bankRows.length} / ${BANKS.length}` : "Unavailable"} note="Aggregate backend status only" icon="bank" />
       </div>
@@ -87,7 +87,8 @@ export default function BankHome({
             <button type="button" className="mt-text-button" onClick={() => onNavigate("/bank/payments")}>View all <span aria-hidden="true">→</span></button>
           </div>
           {connection !== "connected" && <div className="mt-empty-state">Connect the shared gateway to load this session’s transaction feed.</div>}
-          {connection === "connected" && recent.length === 0 && <div className="mt-empty-state">No payments have been received in this demo session yet.</div>}
+          {connection === "connected" && !session?.session_id && <div className="mt-empty-state">No active demo session. Pair a synthetic customer phone to begin receiving payments.</div>}
+          {connection === "connected" && session?.session_id && recent.length === 0 && <div className="mt-empty-state">No payments have been received in this demo session yet.</div>}
           {recent.length > 0 && (
             <div className="mt-transaction-list">
               {recent.map((payment) => (
@@ -134,7 +135,7 @@ export default function BankHome({
       </div>
 
       {selectedPayment && (
-        <AssessmentCard payment={selectedPayment} demoApi={demoApi} />
+        <AssessmentCard payment={selectedPayment} demoApi={demoApi} sessionId={session?.session_id} />
       )}
 
       {events.some((event) => event.context === "SCENARIO_REPLAY") && (

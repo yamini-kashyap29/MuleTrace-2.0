@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { api } from "../api.js";
 import { formatNumber } from "./bankModel.js";
 
 function Metric({ label, value }) {
@@ -154,24 +153,42 @@ function BenchmarkAnalytics({ data }) {
   );
 }
 
-export default function AnalyticsPage() {
+function unavailableMessage(result, label) {
+  const error = result?.error;
+  return typeof error === "string" ? error : error?.message || `${label} data was not returned by the gateway.`;
+}
+
+export default function AnalyticsPage({ demoApi }) {
   const [legacy, setLegacy] = useState({ status: "loading", data: null, error: "" });
   const [benchmark, setBenchmark] = useState({ status: "loading", data: null, error: "" });
 
   useEffect(() => {
     let active = true;
-    api.overview().then((data) => {
-      if (active) setLegacy({ status: "ready", data, error: "" });
+    setLegacy({ status: "loading", data: null, error: "" });
+    setBenchmark({ status: "loading", data: null, error: "" });
+    if (!demoApi || typeof demoApi.analytics !== "function") {
+      setLegacy({ status: "error", data: null, error: "Shared gateway analytics are unavailable." });
+      setBenchmark({ status: "error", data: null, error: "Shared gateway analytics are unavailable." });
+      return () => { active = false; };
+    }
+    demoApi.analytics().then((response) => {
+      if (!active) return;
+      const historical = response?.historical_overview;
+      const benchmarkResult = response?.b4_benchmark;
+      setLegacy(historical?.available === true && historical.data
+        ? { status: "ready", data: historical.data, error: "" }
+        : { status: "error", data: null, error: unavailableMessage(historical, "Historical overview") });
+      setBenchmark(benchmarkResult?.available === true && benchmarkResult.data
+        ? { status: "ready", data: benchmarkResult.data, error: "" }
+        : { status: "error", data: null, error: unavailableMessage(benchmarkResult, "B4 benchmark") });
     }).catch((error) => {
-      if (active) setLegacy({ status: "error", data: null, error: error instanceof Error ? error.message : "Overview is unavailable." });
-    });
-    api.benchmarks().then((data) => {
-      if (active) setBenchmark({ status: "ready", data, error: "" });
-    }).catch((error) => {
-      if (active) setBenchmark({ status: "error", data: null, error: error instanceof Error ? error.message : "Benchmark is unavailable." });
+      if (!active) return;
+      const message = error instanceof Error ? error.message : "Gateway analytics are unavailable.";
+      setLegacy({ status: "error", data: null, error: message });
+      setBenchmark({ status: "error", data: null, error: message });
     });
     return () => { active = false; };
-  }, []);
+  }, [demoApi]);
 
   return (
     <section className="mt-page">
