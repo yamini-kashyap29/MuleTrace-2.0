@@ -1,0 +1,2 @@
+# Separate runtime dependencies for demo_gateway
+qrcode>=7.4
