@@ -9,6 +9,10 @@ const proxy = {
     changeOrigin: true,
     rewrite: (p) => p.replace(/^\/api/, ""),
   },
+  "/demo": {
+    target: process.env.VITE_DEMO_GATEWAY || "http://127.0.0.1:8001",
+    changeOrigin: true,
+  },
 };
 
 export default defineConfig({

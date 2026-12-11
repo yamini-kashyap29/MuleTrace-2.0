@@ -320,6 +320,90 @@ export function createDemoApiClient({ baseUrl = DEMO_API_BASE, actorHint = null 
         actor: "operator",
         ...options,
       }),
+
+    getScenarioStatus: (scenarioId, options = {}) =>
+      request(`/scenarios/${encodeURIComponent(scenarioId)}/status`, {
+        ...options,
+        actor: "operator",
+      }),
+
+    stepScenario: (scenarioId, body, options = {}) =>
+      request(`/scenarios/${encodeURIComponent(scenarioId)}/step`, {
+        method: "POST",
+        body,
+        ...options,
+        actor: "operator",
+      }),
+
+    resetScenario: (scenarioId, body, options = {}) =>
+      request(`/scenarios/${encodeURIComponent(scenarioId)}/reset`, {
+        method: "POST",
+        body,
+        ...options,
+        actor: "operator",
+      }),
+
+    getScenarioTrace: (scenarioId, { generation, ...options } = {}) =>
+      request(
+        `/scenarios/${encodeURIComponent(scenarioId)}/trace${buildQuery({ generation })}`,
+        { ...options, actor: "operator" }
+      ),
+
+    evaluateScenario: (scenarioId, body, options = {}) =>
+      request(`/scenarios/${encodeURIComponent(scenarioId)}/evaluate`, {
+        method: "POST",
+        body,
+        ...options,
+        actor: "operator",
+      }),
+
+    getCase: (
+      caseId,
+      { data_context: dataContext = "SCENARIO_REPLAY", scenario_id: scenarioId, ...options } = {}
+    ) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}${buildQuery({
+          data_context: dataContext,
+          scenario_id: scenarioId,
+        })}`,
+        { ...options, actor: "operator" }
+      ),
+
+    decideCase: (caseId, body, options = {}) =>
+      request(`/cases/${encodeURIComponent(caseId)}/decision`, {
+        method: "POST",
+        body,
+        ...options,
+        actor: "operator",
+      }),
+
+    holdTransaction: (caseId, body, options = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}/transactions/${encodeURIComponent(body.txn_id)}/hold`,
+        {
+          method: "POST",
+          body,
+          ...options,
+          actor: "operator",
+        }
+      ),
+
+    releaseTransaction: (caseId, body, options = {}) =>
+      request(
+        `/cases/${encodeURIComponent(caseId)}/transactions/${encodeURIComponent(body.txn_id)}/release`,
+        {
+          method: "POST",
+          body,
+          ...options,
+          actor: "operator",
+        }
+      ),
+
+    getAudit: (params = {}, options = {}) =>
+      request(`/audit${buildQuery(params)}`, {
+        ...options,
+        actor: "operator",
+      }),
   };
 }
 

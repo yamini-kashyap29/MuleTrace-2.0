@@ -23,10 +23,14 @@ import { ALLOWED_SCENARIOS } from "./utils/formatters";
 export default function InvestigationPage({
   sessionId = null,
   selectedPaymentId = null,
+  scenarioId = null,
+  onScenarioChange,
   userRole = "OPERATOR",
   apiClient = null,
 }) {
-  const [selectedScenario, setSelectedScenario] = useState(ALLOWED_SCENARIOS[0]);
+  const [localScenario, setLocalScenario] = useState(ALLOWED_SCENARIOS[0]);
+  const selectedScenario = scenarioId || localScenario;
+  const setSelectedScenario = onScenarioChange || setLocalScenario;
   const [selectedHopIndex, setSelectedHopIndex] = useState(null);
   const gatewayAvailable = Boolean(apiClient);
 

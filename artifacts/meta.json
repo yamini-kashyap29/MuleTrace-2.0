@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-08-20 18:31:09",
-  "runtime_sec": 241.8,
+  "generated_at": "2026-12-12 01:20:24",
+  "runtime_sec": 236.0,
   "banks": [
     "HDFC",
     "ICIC",
@@ -24,7 +24,7 @@
     "rings": 60,
     "rings_hit": 60,
     "ring_recall": 1.0,
-    "mean_ring_coverage": 0.8776190476190476
+    "mean_ring_coverage": 0.8803968253968255
   },
   "cleaning": {
     "rows_in": 547641,
