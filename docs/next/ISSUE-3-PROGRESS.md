@@ -61,5 +61,6 @@
 - **Shell & Routing (`App.jsx`):** Waiting on Ganavi (Issue #2) to register `/#/bank/investigate` (`InvestigationPage`) and `/#/bank/audit` (`AuditPage`) from `dashboard/src/investigation/index.js` with `{ sessionId, selectedPaymentId }`.
 - **Shared Foundation Verification:**
   - `demo_gateway/tests/investigation/test_mappers.py`: **7 passed**
-  - `dashboard/tests/investigation/investigationFoundation.test.mjs`: **5 passed**
+  - `dashboard/tests/investigation/*.test.mjs`: **10 passed** (foundation + C1 Part A scenario replay)
   - `dashboard` Vite build: **Passed**
+- **C1 Part A (Scenario Selection & Chronological Replay Controls):** Implemented `ScenarioCards.jsx`, `ScenarioControls.jsx`, and `useScenarioReplay.js` with `AbortController` stale-read discard, strict UUID `operation_id`, timeout retry preservation, 409 conflict refresh, bounded sequential `Run to end` + `Pause`, explicit reset confirmation, and `AUDITOR` read-only mode. Live gateway flow remains pending Yamini's `demo_gateway/` routes.

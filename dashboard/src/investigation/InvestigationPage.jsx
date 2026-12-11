@@ -3,7 +3,9 @@ import "./investigation.css";
 import StatusBadge from "./components/StatusBadge";
 import EmptyState from "./components/EmptyState";
 import ErrorBanner from "./components/ErrorBanner";
-import { useInvestigationSession } from "./hooks/useInvestigationSession";
+import ScenarioCards from "./components/ScenarioCards";
+import ScenarioControls from "./components/ScenarioControls";
+import { useScenarioReplay } from "./hooks/useScenarioReplay";
 import { ALLOWED_SCENARIOS } from "./utils/formatters";
 
 /**
@@ -15,10 +17,14 @@ import { ALLOWED_SCENARIOS } from "./utils/formatters";
 export default function InvestigationPage({
   sessionId = null,
   selectedPaymentId = null,
+  userRole = "OPERATOR",
   apiClient = null,
 }) {
   const [selectedScenario, setSelectedScenario] = useState(ALLOWED_SCENARIOS[0]);
-  const { gatewayAvailable, error, pollEvents } = useInvestigationSession({
+  const gatewayAvailable = Boolean(apiClient);
+
+  const replay = useScenarioReplay({
+    scenarioId: selectedScenario,
     sessionId,
     apiClient,
   });
@@ -40,7 +46,10 @@ export default function InvestigationPage({
         />
       </header>
 
-      <ErrorBanner error={error} onRetry={pollEvents} />
+      <ErrorBanner
+        error={replay.error}
+        onRetry={replay.pendingRetryOp ? replay.executeStep : replay.refreshStatus}
+      />
 
       {!gatewayAvailable ? (
         <EmptyState
@@ -49,35 +58,36 @@ export default function InvestigationPage({
         />
       ) : (
         <div className="inv-grid">
-          <div className="inv-card">
-            <h2>Scenario Selection</h2>
-            <p>Active scenario: {selectedScenario}</p>
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {ALLOWED_SCENARIOS.map((scn) => (
-                <button
-                  key={scn}
-                  type="button"
-                  className="inv-btn"
-                  aria-pressed={selectedScenario === scn}
-                  onClick={() => setSelectedScenario(scn)}
-                >
-                  {scn}
-                </button>
-              ))}
-            </div>
-            <details className="inv-details">
-              <summary>Technical session details</summary>
-              <p>Session ID: {sessionId || "None"}</p>
-              <p>Selected Payment ID: {selectedPaymentId || "None"}</p>
-            </details>
+          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+            <ScenarioCards
+              selectedScenario={selectedScenario}
+              onSelect={setSelectedScenario}
+            />
+            <ScenarioControls
+              status={replay.status}
+              loading={replay.loading}
+              mutating={replay.mutating}
+              runningToEnd={replay.runningToEnd}
+              userRole={userRole}
+              onNextStep={replay.executeStep}
+              onRunToEnd={replay.runToEnd}
+              onPause={replay.pauseRun}
+              onReset={replay.resetScenario}
+              onRefresh={replay.refreshStatus}
+            />
           </div>
 
           <div className="inv-card">
             <h2>Fund Conservation &amp; Case Actions</h2>
             <EmptyState
-              title="Ready for scenario step"
-              description="Step through a live synthetic scenario to inspect fund location and case recommendations."
+              title="Ready for trace & case review"
+              description="C1 Part B (trace graph) and C2–C5 (conservation & case actions) will connect here."
             />
+            <details className="inv-details">
+              <summary>Technical session details</summary>
+              <p>Session ID: {sessionId || "None"}</p>
+              <p>Selected Payment ID: {selectedPaymentId || "None"}</p>
+            </details>
           </div>
         </div>
       )}

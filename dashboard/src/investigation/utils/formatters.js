@@ -59,12 +59,19 @@ export function mergeDeduplicatedEvents(existing = [], incoming = []) {
 export function mapStatusDisplay(status) {
   switch (status) {
     case "VALIDATED_PENDING_PROCESSING":
-      return { label: "Payment received", tone: "info" };
+    case "PENDING":
+      return { label: "Payment pending", tone: "info" };
+    case "SETTLED":
+    case "COMPLETED":
+      return { label: "Transfer completed", tone: "success" };
     case "HELD":
     case "HOLD_CONFIRMED":
       return { label: "Money reserved at sender", tone: "warning" };
     case "RELEASED":
       return { label: "Released", tone: "success" };
+    case "BOUNDARY_EXIT":
+    case "EXITED":
+      return { label: "Outside trace boundary", tone: "neutral" };
     case "PENDING_ANALYST_AUTH":
       return { label: "Awaiting analyst", tone: "warning" };
     case "APPROVED":

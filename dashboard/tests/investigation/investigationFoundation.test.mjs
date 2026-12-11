@@ -41,7 +41,7 @@ test("mergeDeduplicatedEvents deduplicates by (session_id, seq)", () => {
 });
 
 test("mapStatusDisplay maps backend statuses to plain language", () => {
-  assert.equal(mapStatusDisplay("VALIDATED_PENDING_PROCESSING").label, "Payment received");
+  assert.equal(mapStatusDisplay("VALIDATED_PENDING_PROCESSING").label, "Payment pending");
   assert.equal(mapStatusDisplay("HOLD_CONFIRMED").label, "Money reserved at sender");
   assert.equal(mapStatusDisplay("RELEASED").label, "Released");
 });
