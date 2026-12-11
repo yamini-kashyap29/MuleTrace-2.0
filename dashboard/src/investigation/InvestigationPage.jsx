@@ -5,7 +5,11 @@ import EmptyState from "./components/EmptyState";
 import ErrorBanner from "./components/ErrorBanner";
 import ScenarioCards from "./components/ScenarioCards";
 import ScenarioControls from "./components/ScenarioControls";
+import TraceGraph from "./components/TraceGraph";
+import TraceTimeline from "./components/TraceTimeline";
+import ConservationPanel from "./components/ConservationPanel";
 import { useScenarioReplay } from "./hooks/useScenarioReplay";
+import { useTraceData } from "./hooks/useTraceData";
 import { ALLOWED_SCENARIOS } from "./utils/formatters";
 
 /**
@@ -21,6 +25,7 @@ export default function InvestigationPage({
   apiClient = null,
 }) {
   const [selectedScenario, setSelectedScenario] = useState(ALLOWED_SCENARIOS[0]);
+  const [selectedHopIndex, setSelectedHopIndex] = useState(null);
   const gatewayAvailable = Boolean(apiClient);
 
   const replay = useScenarioReplay({
@@ -28,6 +33,15 @@ export default function InvestigationPage({
     sessionId,
     apiClient,
   });
+
+  const trace = useTraceData({
+    scenarioId: selectedScenario,
+    sessionId,
+    status: replay.status,
+    apiClient,
+  });
+
+  const hops = trace.traceData?.trace?.hops || [];
 
   return (
     <section className="inv-page" aria-labelledby="inv-page-title">
@@ -77,12 +91,25 @@ export default function InvestigationPage({
             />
           </div>
 
-          <div className="inv-card">
-            <h2>Fund Conservation &amp; Case Actions</h2>
-            <EmptyState
-              title="Ready for trace & case review"
-              description="C1 Part B (trace graph) and C2–C5 (conservation & case actions) will connect here."
+          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+            <ConservationPanel
+              traceData={trace.traceData}
+              unavailableReason={trace.unavailableReason}
             />
+            {trace.settled && hops.length > 0 ? (
+              <>
+                <TraceGraph
+                  hops={hops}
+                  selectedHopIndex={selectedHopIndex}
+                  onSelectHop={setSelectedHopIndex}
+                />
+                <TraceTimeline
+                  hops={hops}
+                  selectedHopIndex={selectedHopIndex}
+                  onSelectHop={setSelectedHopIndex}
+                />
+              </>
+            ) : null}
             <details className="inv-details">
               <summary>Technical session details</summary>
               <p>Session ID: {sessionId || "None"}</p>

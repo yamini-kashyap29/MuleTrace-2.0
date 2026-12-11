@@ -130,6 +130,50 @@ def build_trace_query(
     }
 
 
+def derive_trace_params_from_status(status_response: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Derive core GET /trace/{account_token} path and query params from scenario status.
+
+    Returns None if no settled seed event exists yet.
+    """
+    scenario_id = validate_scenario_id(str(status_response.get("scenario_id", "")))
+    seed_txn_id = status_response.get("seed_txn_id")
+    events = status_response.get("events_processed") or []
+    if not seed_txn_id or not events:
+        return None
+
+    seed_event = next((ev for ev in events if ev.get("txn_id") == seed_txn_id), None)
+    if not seed_event:
+        return None
+
+    if str(seed_event.get("status", "")).upper() not in {"SETTLED", "COMPLETED"}:
+        return None
+
+    account_token = seed_event.get("dst_account_token")
+    if not account_token:
+        raise GatewayMappingError(
+            code="MISSING_SEED_TOKEN",
+            message="Settled seed event is missing dst_account_token.",
+            status_code=502,
+        )
+
+    latest_event = events[-1]
+    as_of_ts = latest_event.get("effective_ts")
+    as_of_order = latest_event.get("accepted_event_order") or latest_event.get("ledger_event_order")
+
+    query = build_trace_query(
+        seed_txn_id=str(seed_txn_id),
+        start_ts=int(seed_event["effective_ts"]),
+        start_order=int(seed_event["ledger_event_order"]),
+        as_of_ts=int(as_of_ts),
+        as_of_order=int(as_of_order),
+        scenario_id=scenario_id,
+    )
+    return {
+        "account_token": str(account_token),
+        "query": query,
+    }
+
+
 def build_case_decision_body(
     *,
     operation_id: str,

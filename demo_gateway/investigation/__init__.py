@@ -10,6 +10,7 @@ from .mappers import (
     build_replay_reset_body,
     build_replay_step_body,
     build_trace_query,
+    derive_trace_params_from_status,
     map_scenario_status_response,
     sanitize_error,
     validate_generation_match,
