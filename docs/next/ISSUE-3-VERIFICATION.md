@@ -1,18 +1,22 @@
-# Issue #3 — Verification Report
+# Issue #3 — Integration and Verification
 
-## Frozen Backend Verification
-- `git diff --name-only origin/develop -- api src scripts tests artifacts config.yaml`: **Empty** (0 frozen files modified).
-- `git diff --check`: **Passed** (0 whitespace/formatting errors).
+## Integration
+- Integrated `origin/issue-3` into `feat/bank-command-centre` on 2026-12-12.
+- Git merged the branch without conflicts.
+- The merge added the Issue #3 branch's latest generated analysis artifacts: alerts, cases, federated transcript, metadata, model checkpoint, results, rings, and scores.
+- No API, ledger, model-training, or frontend source code changed in the merge.
+- `git diff --check`: passed.
 
-## Automated Test & Build Results
-- `python -m pytest demo_gateway/tests/investigation/ -q`: **12 passed** in 0.24s.
-- `node --test dashboard/tests/investigation/*.test.mjs`: **21 passed, 0 failed** in 372ms.
-- `cd dashboard; npm run build`: **Passed** in 5.97s (`vite build`).
-- Core Issue #3 tests run earlier (unchanged):
-  - `tests/test_issue3_trace.py` + `demo_gateway/tests/investigation/`: **43 passed**
-  - `tests/test_issue3_cases.py` + `demo_gateway/tests/investigation/`: **16 passed**
-  - `tests/test_issue3_e2e.py` + `demo_gateway/tests/investigation/`: **16 passed**
+## Automated Verification
+- Issue #1 gateway, Issue #2, Issue #3, and gateway-investigation backend checks: **209 passed**, 0 failed, 37 warnings.
+- Dashboard test suite: **30 passed**, 0 failed.
+- Production dashboard build: **passed**. Vite reports the existing 682.59 kB minified JavaScript chunk-size warning.
+- Backend tests were run with the local `.env` settings loaded into the test process; the values were not printed.
 
-## Live Gateway / Browser Acceptance Status
-- **Status:** `BLOCKED` (pending Yamini's `demo_gateway/` + `dashboard/src/shared/demoApi.js` and Ganavi's `App.jsx` route registration on `develop`).
-- **Screenshots:** Not captured yet due to the above teammate integration blocker.
+## Runtime and Integration Checks
+- Core API `/health`: HTTP 200, `ready: true`.
+- Gateway `/stage1-test`: HTTP 200.
+- Vite dashboard `/`: HTTP 200.
+- The Bank Command Centre includes Investigation and Audit routes. Regression tests cover scenario replay, case review, hold/release messaging, auditor mutation controls, and audit-log integrity wording.
+- Physical-phone acceptance and a fresh browser-based hold/release walkthrough were not performed during this integration run.
+- Screenshots: not captured.
