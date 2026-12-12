@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { formatNumber } from "./bankModel.js";
 import RingAnalyticsSection from "./RingAnalyticsSection.jsx";
+import "./analyticsCompact.css";
 
 function Metric({ label, value }) {
   return <div className="mt-analytics-metric"><span>{label}</span><strong>{value}</strong></div>;
@@ -12,6 +13,34 @@ function displayMetric(value, digits = 4) {
 
 function percentMetric(value) {
   return typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : "Unavailable";
+}
+
+const METRICS = [
+  ["pr_auc", "PR-AUC"],
+  ["recall@1%fpr", "Recall at 1% false-positive rate"],
+  ["precision@5%", "Precision at top 5% alert budget"],
+  ["ring_recall@5%", "Ring recall at top 5% alert budget"],
+];
+
+function ModelComparison({ results }) {
+  const [metric, setMetric] = useState("recall@1%fpr");
+  if (!results.length) return <p className="mt-muted-copy">Benchmark results unavailable.</p>;
+  return <div className="mt-compact-chart">
+    <label className="mt-analytics-select">Compare models
+      <select value={metric} onChange={(e) => setMetric(e.target.value)}>
+        {METRICS.map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+      </select>
+    </label>
+    {results.map((row, i) => {
+      const v = row[metric];
+      const valid = typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+      return <div className="mt-compact-bar-row" key={row.model ?? i}>
+        <div className="mt-compact-bar-caption"><strong>{row.name || row.model || "Model"}</strong><span>{valid ? percentMetric(v) : "Unavailable"}</span></div>
+        <div className="mt-compact-bar-track" aria-hidden="true"><div style={{width: valid ? (v*100)+"%" : "0%", background: row.model === "integrated_hybrid" ? "#087f70" : "#2563eb"}} /></div>
+      </div>;
+    })}
+    <small>Measured on the B4 synthetic test set; not a fraud probability or production accuracy.</small>
+  </div>;
 }
 
 function LegacyAnalytics({ data }) {
@@ -36,6 +65,7 @@ function LegacyAnalytics({ data }) {
         <Metric label="Batch alerts" value={formatNumber(counts.alerts)} />
         <Metric label="Rings" value={formatNumber(counts.rings)} />
       </div>
+      <details className="mt-analytics-disclosure"><summary>Full historical model results</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-table-wrap">
         <table className="mt-table">
           <thead><tr><th>Experiment model</th><th>PR-AUC</th><th>Recall @ 1% FPR</th><th>Precision @ 5%</th><th>F1</th></tr></thead>
@@ -51,6 +81,8 @@ function LegacyAnalytics({ data }) {
         </table>
         {!results.length && <div className="mt-empty-state">Legacy result rows are unavailable.</div>}
       </div>
+      </div></details>
+      <details className="mt-analytics-disclosure"><summary>Data cleaning and preprocessing</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-cleaning-summary">
         <h3>Preprocessing record counts</h3>
         <p>Raw input: <strong>{formatNumber(meta?.cleaning?.rows_in)}</strong> · Cleaned output: <strong>{formatNumber(meta?.cleaning?.rows_out)}</strong></p>
@@ -70,6 +102,8 @@ function LegacyAnalytics({ data }) {
         </details>
         <small>Amount repairs are displayed separately from rows removed. Missing source metrics are unavailable, not zero.</small>
       </div>
+      </div></details>
+      <details className="mt-analytics-disclosure"><summary>Legacy federated training transcript</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-federated-summary">
         <h3>Legacy federated training · separate experiment</h3>
         {federated.length ? (
@@ -87,12 +121,15 @@ function LegacyAnalytics({ data }) {
           </div>
         ) : <p className="mt-muted-copy">Federated training rounds are unavailable from this response.</p>}
       </div>
+      </div></details>
+      <details className="mt-analytics-disclosure"><summary>Legacy experiment limitations</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-analytics-caveat">
         {meta?.records_exchanged == null
           ? "Legacy record-exchange measurement is unavailable."
           : `Reported legacy records exchanged: ${formatNumber(meta.records_exchanged)}. This experiment counter is not proof of end-to-end privacy.`}
         {" "}DP noise standard deviation: {meta?.dp_noise_std == null ? "Unavailable" : meta.dp_noise_std}. A zero value is not differential privacy protection.
       </div>
+      </div></details>
     </section>
   );
 }
@@ -111,6 +148,17 @@ function BenchmarkAnalytics({ data }) {
         </div>
       </div>
       <p className="mt-muted-copy">A separate ring-disjoint chronological synthetic experiment. Ranking metrics are not calibrated fraud probabilities.</p>
+      <ModelComparison results={results} />
+      <h3>Federated learning · simulated FedAvg</h3>
+      <div className="mt-analytics-metrics">
+        <Metric label="Completed rounds" value={formatNumber(protocol.fedavg_rounds_completed)} />
+        <Metric label="Clients per round" value={Array.isArray(protocol.fedavg_clients_per_round) && protocol.fedavg_clients_per_round.length ? [...new Set(protocol.fedavg_clients_per_round)].map(formatNumber).join(" / ") : "Unavailable"} />
+        <Metric label="Client updates" value={formatNumber(protocol.fedavg_client_updates)} />
+        <Metric label="Model parameters" value={formatNumber(protocol.fedavg_model_parameters)} />
+        <Metric label="Raw records exchanged" value={formatNumber(protocol.fedavg_records_exchanged)} />
+      </div>
+      <p className="mt-muted-copy">Bank-local GraphSAGE training → parameter aggregation → shared model. Historical in-process experiment, not live distributed banking or proof of privacy.</p>
+      <details className="mt-analytics-disclosure"><summary>Complete B4 benchmark table</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-table-wrap">
         <table className="mt-table">
           <thead><tr><th>Model</th><th>Test n</th><th>Positives</th><th>PR-AUC</th><th>Recall @ 1% FPR</th><th>Recall @ 5%</th><th>Precision @ 5%</th><th>FPR @ 5%</th><th>Ring recall @ 5%</th><th>High-activity FP</th><th>F1</th><th>Inference / account</th></tr></thead>
@@ -133,6 +181,8 @@ function BenchmarkAnalytics({ data }) {
         </table>
         {!results.length && <div className="mt-empty-state">Benchmark result rows are unavailable.</div>}
       </div>
+      </div></details>
+      <details className="mt-analytics-disclosure"><summary>Training details and experiment limitations</summary><div className="mt-analytics-disclosure-body">
       <div className="mt-analytics-metrics">
         <Metric label="Train / validation / test" value={`${formatNumber(sizes.train)} / ${formatNumber(sizes.validation)} / ${formatNumber(sizes.test)}`} />
         <Metric label="FedAvg rounds completed" value={protocol.fedavg_rounds_completed == null ? "Unavailable" : `${protocol.fedavg_rounds_completed} / ${formatNumber(protocol.fedavg_rounds_requested)}`} />
@@ -150,6 +200,7 @@ function BenchmarkAnalytics({ data }) {
       {data?.funds_intercepted_pct == null && (
         <p className="mt-card-footnote">{data?.funds_interception_note || "Fund interception was not measured."}</p>
       )}
+      </div></details>
     </section>
   );
 }

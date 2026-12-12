@@ -5,7 +5,6 @@ import {
   BANK_COLOR_MAP,
   buildRingCytoElements,
   computeRingSummaryStats,
-  formatInrCompact,
 } from "./ringModel.js";
 
 function RingMetric({ label, value }) {
@@ -21,195 +20,103 @@ function RingNetworkCanvas({ ringDetail }) {
   const containerRef = useRef(null);
   const cyRef = useRef(null);
   const [includeNeighbors, setIncludeNeighbors] = useState(false);
-
-  const neighborCount = useMemo(
-    () => (Array.isArray(ringDetail?.nodes) ? ringDetail.nodes.filter((n) => !n.in_ring).length : 0),
-    [ringDetail]
-  );
-
-  const elements = useMemo(
-    () => buildRingCytoElements(ringDetail, { includeNeighbors }),
-    [ringDetail, includeNeighbors]
-  );
+  const [showLabels, setShowLabels] = useState(false);
+  const [selection, setSelection] = useState(null);
+  const neighborCount = (ringDetail.nodes || []).filter(n => !n.in_ring).length;
+  const elements = useMemo(() => buildRingCytoElements(ringDetail, { includeNeighbors }).map(el => {
+    if (el.data.source) return el;
+    return {...el, data:{...el.data, compactLabel:el.data.bank, accountLabel:el.data.label.split("\n")[0]}};
+  }), [ringDetail, includeNeighbors]);
+  const coverage = useMemo(() => {
+    const internal = buildRingCytoElements(ringDetail).filter(el => el.data.source);
+    const pairs = new Set(internal.map(el => JSON.stringify([el.data.source,el.data.target].sort())));
+    const attached = new Set(internal.flatMap(el => [el.data.source,el.data.target]));
+    return { directed:internal.length, pairs:pairs.size, isolated:(ringDetail.nodes || []).filter(n=>n.in_ring && !attached.has(n.id)).length };
+  }, [ringDetail]);
 
   useEffect(() => {
-    if (!containerRef.current || !ringDetail?.network_available || elements.length === 0) {
-      if (cyRef.current) {
-        cyRef.current.destroy();
-        cyRef.current = null;
-      }
-      return undefined;
-    }
-
+    setSelection(null);
+    if (!containerRef.current || !ringDetail.network_available || !elements.length) return undefined;
     const cy = cytoscape({
-      container: containerRef.current,
-      elements,
-      style: [
-        {
-          selector: "node",
-          style: {
-            "background-color": "data(color)",
-            label: "data(label)",
-            color: "#0f223d",
-            "font-size": 11,
-            "font-weight": 600,
-            "text-wrap": "wrap",
-            "text-valign": "bottom",
-            "text-margin-y": 5,
-            width: 34,
-            height: 34,
-            "border-width": 2,
-            "border-color": "#ffffff",
-          },
-        },
-        {
-          selector: 'node[inRing = "no"]',
-          style: {
-            "border-style": "dashed",
-            "border-color": "#475569",
-            "border-width": 2,
-            width: 26,
-            height: 26,
-            opacity: 0.78,
-          },
-        },
-        {
-          selector: "edge",
-          style: {
-            width: 2,
-            "line-color": "#64748b",
-            "target-arrow-color": "#64748b",
-            "target-arrow-shape": "triangle",
-            "curve-style": "bezier",
-            label: "data(label)",
-            "font-size": 10,
-            color: "#334e6b",
-            "text-background-color": "#ffffff",
-            "text-background-opacity": 0.9,
-            "text-background-padding": 2,
-          },
-        },
-        {
-          selector: 'edge[internalToRing = "yes"]',
-          style: {
-            width: 2.5,
-            "line-color": "#1d4ed8",
-            "target-arrow-color": "#1d4ed8",
-          },
-        },
-        {
-          selector: 'edge[internalToRing = "no"]',
-          style: {
-            "line-style": "dashed",
-            "line-color": "#94a3b8",
-            "target-arrow-color": "#94a3b8",
-            width: 1.5,
-          },
-        },
+      container:containerRef.current, elements,
+      style:[
+        {selector:"node",style:{"background-color":"data(color)",label:"data(compactLabel)",color:"#fff","font-size":9,"font-weight":700,"text-valign":"center","text-halign":"center",width:32,height:32,"border-width":2,"border-color":"#fff"}},
+        {selector:'node[inRing = "no"]',style:{"border-style":"dashed","border-color":"#475569",width:24,height:24,"font-size":7}},
+        {selector:"edge",style:{width:1.5,"line-color":"#64748b","target-arrow-color":"#64748b","target-arrow-shape":"triangle","curve-style":"bezier",label:"","font-size":9,color:"#334e6b","text-background-color":"#fff","text-background-opacity":0.95,"text-background-padding":2}},
+        {selector:'edge[internalToRing = "yes"]',style:{width:2,"line-color":"#1d4ed8","target-arrow-color":"#1d4ed8"}},
+        {selector:'edge[internalToRing = "no"]',style:{"line-style":"dashed","line-color":"#94a3b8","target-arrow-color":"#94a3b8"}},
+        {selector:"node:selected",style:{"border-width":4,"border-color":"#0f172a"}},
+        {selector:"edge:selected",style:{width:4,"line-color":"#0f766e","target-arrow-color":"#0f766e",label:"data(label)"}}
       ],
-      layout: {
-        name: "cose",
-        animate: false,
-        fit: true,
-        padding: 28,
-        nodeRepulsion: 5500,
-        idealEdgeLength: 95,
-      },
+      layout:{name:"cose",animate:false,fit:true,padding:34,nodeRepulsion:12000,idealEdgeLength:130,nodeOverlap:35,componentSpacing:100,nodeDimensionsIncludeLabels:true},
+      minZoom:0.05,maxZoom:3
     });
-    cy.userZoomingEnabled(true);
-    cy.userPanningEnabled(true);
-    cy.fit(undefined, 28);
-    cyRef.current = cy;
-
-    return () => {
-      cy.destroy();
-      cyRef.current = null;
-    };
-  }, [ringDetail?.cluster, ringDetail?.network_available, elements]);
-
-  function zoomBy(factor) {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.zoom({
-      level: Math.max(0.25, Math.min(2.8, cy.zoom() * factor)),
-      renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+    cyRef.current=cy;
+    cy.on("tap","node, edge",(event)=>{
+      const target=event.target;
+      if(target.isNode()) {
+        const d=target.data();
+        setSelection({kind:"node",label:d.accountLabel,bank:d.bank,risk:d.risk,inRing:d.inRing});
+      } else {
+        const d=target.data();
+        setSelection({kind:"edge",label:d.label,source:target.source().data("accountLabel"),target:target.target().data("accountLabel"),inRing:d.internalToRing});
+      }
     });
-  }
+    cy.on("tap",event=>{if(event.target===cy)setSelection(null);});
+    cy.fit(undefined,34);
+    return ()=>{cy.destroy();if(cyRef.current===cy)cyRef.current=null;};
+  },[ringDetail,elements]);
 
-  function fitNetwork() {
-    if (cyRef.current) {
-      cyRef.current.fit(undefined, 28);
+  useEffect(()=>{
+    const cy=cyRef.current;
+    if(cy) {
+      cy.edges().style("label",showLabels ? "data(label)" : "");
+      if(!showLabels) cy.edges().removeStyle("label");
     }
-  }
+  },[showLabels,elements]);
 
-  if (!ringDetail.network_available) {
-    return (
-      <div className="mt-empty-state">
-        Detailed network visualization is unavailable for Ring #{ringDetail.cluster}:{" "}
-        {ringDetail.network_unavailable_reason || "Account neighbourhood graph could not be retrieved."}
+  const zoomBy=factor=>{
+    const cy=cyRef.current;
+    if(cy)cy.zoom({level:Math.max(0.05,Math.min(3,cy.zoom()*factor)),renderedPosition:{x:cy.width()/2,y:cy.height()/2}});
+  };
+  if(!ringDetail.network_available)return <div className="mt-empty-state">Detailed network unavailable: {ringDetail.network_unavailable_reason || "Account neighbourhood graph could not be retrieved."}</div>;
+  const expected=ringDetail.summary?.internal_edges;
+  const partial=Number.isSafeInteger(expected) && coverage.pairs<expected;
+  return <div className="mt-ring-graph-wrap">
+    <div className="mt-ring-toolbar">
+      <div className="mt-ring-legend" aria-label="Bank colour legend">{Object.entries(BANK_COLOR_MAP).map(([bank,color])=><span key={bank} className="mt-ring-legend-item"><i style={{backgroundColor:color}}/>{bank}</span>)}</div>
+      <div className="mt-ring-controls">
+        <button type="button" className="mt-button secondary" onClick={()=>zoomBy(1.25)}>Zoom +</button>
+        <button type="button" className="mt-button secondary" onClick={()=>zoomBy(0.8)}>Zoom -</button>
+        <button type="button" className="mt-button secondary" onClick={()=>cyRef.current?.fit(undefined,34)}>Fit Network</button>
       </div>
-    );
-  }
-
-  const edgesCount = elements.filter((el) => el.data?.source).length;
-
-  return (
-    <div className="mt-ring-graph-wrap">
-      <div className="mt-ring-toolbar">
-        <div className="mt-ring-legend" aria-label="Bank colour legend">
-          {Object.entries(BANK_COLOR_MAP).map(([bank, color]) => (
-            <span key={bank} className="mt-ring-legend-item">
-              <i style={{ backgroundColor: color }} />
-              {bank}
-            </span>
-          ))}
-          {neighborCount > 0 && (
-            <label className="mt-ring-toggle">
-              <input
-                type="checkbox"
-                checked={includeNeighbors}
-                onChange={(event) => setIncludeNeighbors(event.target.checked)}
-              />
-              Show outside neighbour context ({neighborCount})
-            </label>
-          )}
-        </div>
-        <div className="mt-ring-controls">
-          <button type="button" className="mt-button secondary" onClick={() => zoomBy(1.25)}>
-            Zoom +
-          </button>
-          <button type="button" className="mt-button secondary" onClick={() => zoomBy(0.8)}>
-            Zoom -
-          </button>
-          <button type="button" className="mt-button secondary" onClick={fitNetwork}>
-            Fit Network
-          </button>
-        </div>
-      </div>
-
-      <div
-        ref={containerRef}
-        className="mt-ring-canvas"
-        role="img"
-        aria-label={`Interactive Cytoscape network graph for historical Ring #${ringDetail.cluster}`}
-      />
-      <p className="mt-card-footnote">
-        Confirmed ring members use solid bank colours; outside neighbourhood accounts (when shown) appear dashed.{" "}
-        {edgesCount === 0
-          ? "No connecting edges were returned within the neighbourhood query cap."
-          : `Showing ${edgesCount} historical transaction relationship edge(s).`}
-      </p>
     </div>
-  );
+    <div className="mt-ring-toolbar">
+      <span className="mt-ring-toggle"><label><input type="checkbox" checked={showLabels} onChange={e=>setShowLabels(e.target.checked)}/> Show edge labels</label></span>
+      {neighborCount>0 && <label className="mt-ring-toggle"><input type="checkbox" checked={includeNeighbors} onChange={e=>setIncludeNeighbors(e.target.checked)}/> Show outside neighbours ({neighborCount})</label>}
+    </div>
+    <div className="mt-ring-coverage"><strong>Internal relationship coverage: {coverage.pairs} / {expected ?? "unavailable"} undirected pairs</strong><span>{coverage.directed} directed relationships returned · {coverage.isolated} members with no visible internal connection.</span>
+      {partial && <span>Partial view: the gateway samples bounded neighbourhoods from up to three high-risk members. Missing relationships are not fabricated; these members still belong to the historical community.</span>}
+    </div>
+    <div ref={containerRef} className="mt-ring-canvas mt-ring-readable" role="img" aria-label={`Historical Ring #${ringDetail.cluster} interactive network`}/>
+    <div className="mt-ring-inspector" aria-live="polite">
+      {!selection ? <span>Select an account or arrow to inspect its evidence. Bank codes are shown inside nodes to avoid overlapping labels.</span> : selection.kind==="node" ? <><strong>{selection.label}</strong><span>Bank: {selection.bank} · {selection.inRing==="yes"?"Ring member":"Outside neighbour"}</span><span>Risk ranking: {typeof selection.risk==="number" && Number.isFinite(selection.risk)?selection.risk.toFixed(4):"Unavailable"}</span></> : <><strong>{selection.source} → {selection.target}</strong><span>{selection.label || "Transaction amount/count unavailable"}</span><span>{selection.inRing==="yes"?"Internal relationship":"Outside-ring relationship"}</span></>}
+    </div>
+    <small className="mt-card-footnote">Solid nodes: confirmed members. Dashed nodes: optional outside context. This is historical transaction evidence, not chronological fund tracing.</small>
+  </div>;
 }
 
 export default function RingAnalyticsSection({ demoApi }) {
   const [ringsState, setRingsState] = useState({ status: "loading", data: null, error: "" });
   const [selectedCluster, setSelectedCluster] = useState(null);
   const [detailState, setDetailState] = useState({ status: "idle", data: null, error: "" });
+  const requestRef = useRef(0);
 
   useEffect(() => {
     let active = true;
+    requestRef.current += 1;
+    setSelectedCluster(null);
+    setDetailState({status:"idle",data:null,error:""});
     setRingsState({ status: "loading", data: null, error: "" });
     if (!demoApi || typeof demoApi.rings !== "function") {
       setRingsState({ status: "error", data: null, error: "Historical ring summary route is unavailable." });
@@ -229,11 +136,13 @@ export default function RingAnalyticsSection({ demoApi }) {
           error: err instanceof Error ? err.message : "Historical ring detection data is unavailable.",
         });
       });
-    return () => { active = false; };
+    return () => { active = false; requestRef.current += 1; };
   }, [demoApi]);
 
   async function selectRing(clusterId) {
+    const requestId = ++requestRef.current;
     setSelectedCluster(clusterId);
+    if (clusterId === null) { setDetailState({status:"idle",data:null,error:""}); return; }
     if (!demoApi || typeof demoApi.ringDetail !== "function") {
       setDetailState({ status: "error", data: null, error: "Ring network inspection endpoint is unavailable." });
       return;
@@ -241,8 +150,10 @@ export default function RingAnalyticsSection({ demoApi }) {
     setDetailState({ status: "loading", data: null, error: "" });
     try {
       const detail = await demoApi.ringDetail(clusterId);
+      if (requestId !== requestRef.current) return;
       setDetailState({ status: "ready", data: detail, error: "" });
     } catch (err) {
+      if (requestId !== requestRef.current) return;
       setDetailState({
         status: "error",
         data: null,
@@ -272,6 +183,7 @@ export default function RingAnalyticsSection({ demoApi }) {
         helping investigators identify coordinated mule-account networks.
       </p>
 
+      <details className="mt-analytics-disclosure"><summary>How the technologies work together</summary>
       <div className="mt-ring-role-strip" aria-label="Pipeline role distinctions">
         <span><strong>XGBoost:</strong> individual account behaviour</span>
         <span><strong>GraphSAGE:</strong> graph-based risk learning</span>
@@ -279,6 +191,8 @@ export default function RingAnalyticsSection({ demoApi }) {
         <span><strong>Cytoscape.js:</strong> visual representation</span>
         <span><strong>Ledger tracer:</strong> actual synthetic fund movement &amp; conservation</span>
       </div>
+
+      </details>
 
       {ringsState.status === "loading" && (
         <div className="mt-empty-state">Loading historical NetworkX ring communities…</div>
@@ -302,6 +216,14 @@ export default function RingAnalyticsSection({ demoApi }) {
           {rings.length === 0 ? (
             <div className="mt-empty-state">No historical mule rings were returned by the backend.</div>
           ) : (
+            <>
+            <label className="mt-analytics-select">Select a mule community
+              <select value={selectedCluster ?? ""} onChange={e=>selectRing(e.target.value === "" ? null : Number(e.target.value))}>
+                <option value="">Choose a ring</option>
+                {rings.map(r=><option key={r.cluster} value={r.cluster}>Ring #{r.cluster} — {r.size} members</option>)}
+              </select>
+            </label>
+            <details className="mt-analytics-disclosure"><summary>All detected mule-ring records ({rings.length})</summary>
             <div className="mt-table-wrap">
               <table className="mt-table">
                 <thead>
@@ -341,6 +263,7 @@ export default function RingAnalyticsSection({ demoApi }) {
                 </tbody>
               </table>
             </div>
+            </details></>
           )}
 
           {selectedCluster !== null && (
@@ -352,7 +275,7 @@ export default function RingAnalyticsSection({ demoApi }) {
                 </div>
                 {detailState.data?.summary && (
                   <span className="mt-badge neutral">
-                    {detailState.data.summary.size} members · {detailState.data.summary.banks.join(", ")}
+                    {detailState.data.summary.size} members · {(detailState.data.summary.banks || []).join(", ")}
                   </span>
                 )}
               </div>
@@ -369,7 +292,7 @@ export default function RingAnalyticsSection({ demoApi }) {
 
               {detailState.status === "ready" && detailState.data && (
                 <>
-                  <RingNetworkCanvas ringDetail={detailState.data} />
+                  <RingNetworkCanvas key={selectedCluster} ringDetail={detailState.data} />
                   {Array.isArray(detailState.data.members) && detailState.data.members.length > 0 && (
                     <details className="mt-technical">
                       <summary>Pseudonymized ring member accounts ({detailState.data.members.length})</summary>

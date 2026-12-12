@@ -1,0 +1,17 @@
+/* Isolated analytics presentation styles. No shared layout changes. */
+.mt-analytics-disclosure {min-width:0;margin:8px 0;border:1px solid #dce6ef;border-radius:8px;background:#fff;}
+.mt-analytics-disclosure > summary {padding:12px;cursor:pointer;font-weight:650;color:#193a5b;}
+.mt-analytics-disclosure-body {padding:0 12px 12px;min-width:0;overflow-wrap:anywhere;}
+.mt-analytics-disclosure .mt-table-wrap {max-width:100%;overflow-x:auto;}
+.mt-analytics-select {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;font-weight:600;min-width:0;color:#193a5b;}
+.mt-analytics-select select {min-width:0;max-width:100%;font:inherit;background:#fff;color:#193a5b;padding:8px 12px;border:1px solid #cbd8e5;border-radius:7px;}
+.mt-compact-chart {display:grid;gap:12px;min-width:0;padding:12px;border:1px solid #dce6ef;border-radius:8px;background:#f8fafc;}
+.mt-compact-bar-row {display:grid;gap:5px;min-width:0;}
+.mt-compact-bar-caption {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#193a5b;}
+.mt-compact-bar-track {height:12px;background:#e2e8f0;border-radius:5px;overflow:hidden;}
+.mt-compact-bar-track > div {height:100%;border-radius:5px;}
+.mt-compact-chart small {color:#52657a;}
+.mt-ring-section,.mt-ring-detail-box,.mt-ring-graph-wrap {min-width:0;}
+.mt-ring-canvas.mt-ring-readable {height:clamp(340px,48vh,540px);}
+.mt-ring-coverage,.mt-ring-inspector {display:grid;gap:5px;padding:12px;border:1px solid #dce6ef;border-radius:8px;background:#f8fafc;font-size:13px;overflow-wrap:anywhere;color:#193a5b;}
+.mt-ring-inspector {background:#fff;}
