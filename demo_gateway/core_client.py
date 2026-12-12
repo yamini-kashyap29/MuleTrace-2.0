@@ -195,6 +195,18 @@ class CoreApiClient:
         """Query core /benchmarks endpoint."""
         return self._get("/benchmarks")
 
+    def rings(self) -> list[dict[str, Any]]:
+        """Query core /rings endpoint for historical NetworkX Louvain ring summaries."""
+        return self._get("/rings")
+
+    def ring_detail(self, cluster_id: int) -> dict[str, Any]:
+        """Query core /rings/{cluster} endpoint for one historical ring cluster."""
+        return self._get(f"/rings/{int(cluster_id)}")
+
+    def account_network(self, account_id: str, *, hops: int = 2, cap: int = 80) -> dict[str, Any]:
+        """Query core /accounts/{account_id}/network ego subgraph."""
+        return self._get(f"/accounts/{account_id}/network", params={"hops": hops, "cap": cap})
+
     def bank_status(self, bank_code: str) -> dict[str, Any]:
         """Query protected core /banks/{bank_code}/status using server-side analyst credentials."""
         bearer = _resolve_server_analyst_bearer(require_analyst_role=False)

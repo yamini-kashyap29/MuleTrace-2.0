@@ -62,3 +62,50 @@ test("shared demo client preserves documented JSON errors", async () => {
       && error.retryable === false,
   );
 });
+
+test("shared demo client posts operator concern review with idempotent operation_id", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ gateway_review: { status: "ACKNOWLEDGED" } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const demoApi = createDemoApiClient();
+  await demoApi.reviewPayment("pay_123", {
+    disposition: "ACKNOWLEDGED",
+    note: "Verified concern",
+    operationId: "11111111-1111-4111-8111-111111111111",
+    sessionId: "sess_abc",
+  });
+
+  assert.equal(calls[0].url, "/demo/v1/payments/pay_123/review?session_id=sess_abc");
+  assert.equal(calls[0].options.headers["X-Demo-Actor"], "operator");
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    disposition: "ACKNOWLEDGED",
+    note: "Verified concern",
+    operation_id: "11111111-1111-4111-8111-111111111111",
+  });
+});
+
+test("shared demo client requests historical rings and ring details with operator actor", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ available: true, rings: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const demoApi = createDemoApiClient();
+  await demoApi.rings();
+  await demoApi.ringDetail(6);
+
+  assert.equal(calls[0].url, "/demo/v1/rings");
+  assert.equal(calls[0].options.headers["X-Demo-Actor"], "operator");
+  assert.equal(calls[1].url, "/demo/v1/rings/6");
+  assert.equal(calls[1].options.headers["X-Demo-Actor"], "operator");
+});

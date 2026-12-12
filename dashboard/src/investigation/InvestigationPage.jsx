@@ -88,7 +88,7 @@ export default function InvestigationPage({
       {!gatewayAvailable ? (
         <EmptyState
           title="Demo gateway client not connected"
-          description="InvestigationPage requires Yamini's shared demoApi client (/demo/v1). No silent mock fallback is active."
+          description="Investigation workspace requires an active operator gateway connection. No silent mock fallback is active."
         />
       ) : (
         <div className="inv-grid">

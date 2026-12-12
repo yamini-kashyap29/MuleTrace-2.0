@@ -34,7 +34,9 @@ const EVENT_LABELS = {
   ASSESSMENT_AVAILABLE: "Bank-Local ML Assessment Recorded",
   ASSESSMENT_UNAVAILABLE: "Assessment Evidence Unavailable",
   REVIEW_NOTICE: "Review Notice Issued",
+  BEHAVIOURAL_RULE_ALERT: "Behavioural Monitoring Rule Triggered",
   CUSTOMER_RESPONSE: "Customer Response Logged",
+  BANK_REVIEW_UPDATED: "Bank Review Disposition Recorded",
   LEDGER_CONFIRMED: "Ledger Update Confirmed",
 };
 
@@ -335,6 +337,31 @@ export default function PassportPage({
                     </button>
                   </div>
                 )}
+
+                {detail.gateway_review && (
+                  <div className="mp-banner info" style={{ marginTop: 10, marginBottom: 0 }} role="status">
+                    <strong>Bank Review Status:</strong> {detail.gateway_review.status_label || detail.gateway_review.status}
+                    <div className="mp-subtext">
+                      Reviewed at {detail.gateway_review.reviewed_at}
+                      {detail.gateway_review.note ? ` · "${detail.gateway_review.note}"` : ""}
+                      {" · "}Gateway review record only (payment remains pending; no core hold, reversal, or settlement applied).
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {Array.isArray(detail.behavioural_rules) && detail.behavioural_rules.length > 0 && (
+              <div className="mp-card">
+                <h2 className="mp-h2">Behavioural Monitoring (Rule-Based)</h2>
+                <div className="mp-banner warn">
+                  Gateway review recommendation(s) separate from ML model evidence — not proof of fraud or freeze authorization.
+                </div>
+                {detail.behavioural_rules.map((r, idx) => (
+                  <div key={`${r.rule_id}-${idx}`} className="mp-subtext" style={{ marginBottom: 6 }}>
+                    • <strong>{r.rule_name}:</strong> {r.message}
+                  </div>
+                ))}
               </div>
             )}
 

@@ -5,16 +5,11 @@ import BankHome from "./bank/BankHome.jsx";
 import PaymentsPage from "./bank/PaymentsPage.jsx";
 import SecurityChecks from "./bank/SecurityChecks.jsx";
 import { InvestigationPage, AuditPage } from "./investigation/index.js";
+import { PairScreen, PaymentPage, PassportPage } from "./mobile/index.js";
 import { createEventPoller } from "./shared/demoApi.js";
+import { BANK_NAV_ITEMS, parseHashRoute } from "./shared/routes.js";
 
-const NAV_ITEMS = [
-  { path: "/bank", label: "Overview", icon: "home" },
-  { path: "/bank/payments", label: "Live transactions", icon: "payments" },
-  { path: "/bank/alerts", label: "Fraud & review alerts", icon: "alerts" },
-  { path: "/bank/analytics", label: "Technical analytics", icon: "analytics" },
-  { path: "/bank/investigate", label: "Investigation", icon: "investigate" },
-  { path: "/bank/audit", label: "Audit", icon: "audit" },
-];
+const NAV_ITEMS = BANK_NAV_ITEMS;
 const INVESTIGATION_API_METHODS = [
   "getScenarioStatus",
   "resetScenario",
@@ -28,10 +23,7 @@ const INVESTIGATION_API_METHODS = [
   "getAudit",
 ];
 
-function routeFromHash() {
-  const path = window.location.hash.replace(/^#/, "").split("?")[0];
-  return NAV_ITEMS.some((item) => item.path === path) ? path : "/bank";
-}
+export { parseHashRoute };
 
 function Icon({ name }) {
   const paths = {
@@ -94,33 +86,55 @@ function OperatorAccess({ status, error, onLogin }) {
   );
 }
 
-function PairPhone({ demoApi, enabled, onSessionCreated }) {
+function PairPhone({ demoApi, enabled, personas = [], activeSessionId = "", onSessionCreated, onSessionReset }) {
   const [pairing, setPairing] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  let pairingUrl = null;
-  let pairingUrlInvalid = false;
-  if (typeof pairing?.pairing_url === "string") {
+  const [resetting, setResetting] = useState(false);
+  const [selectedPersonaId, setSelectedPersonaId] = useState("payer_hdfc_scored");
+
+  useEffect(() => {
+    if (!Array.isArray(personas) || personas.length === 0) return;
+    if (!personas.some((p) => p.id === selectedPersonaId)) {
+      const scored = personas.find((p) => p.id === "payer_hdfc_scored");
+      setSelectedPersonaId(scored ? scored.id : personas[0].id);
+    }
+  }, [personas, selectedPersonaId]);
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return { href: null, invalid: false };
     try {
-      const parsed = new URL(pairing.pairing_url, window.location.origin);
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") pairingUrl = parsed.href;
-      else pairingUrlInvalid = true;
+      const parsed = new URL(raw, window.location.origin);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return { href: parsed.href, invalid: false };
+      }
+      return { href: null, invalid: true };
     } catch {
-      pairingUrlInvalid = true;
+      return { href: null, invalid: true };
     }
   }
+
+  const primaryParsed = safeHttpUrl(pairing?.pairing_url);
+  const localParsed = safeHttpUrl(pairing?.local_pairing_url);
+  const lanParsed = safeHttpUrl(pairing?.lan_pairing_url);
+  const pairingUrl = primaryParsed.href;
+  const localSimulatorUrl = localParsed.href || pairingUrl;
+  const phoneLanUrl = lanParsed.href || (pairing?.physical_phone_supported ? pairingUrl : null);
+  const pairingUrlInvalid = primaryParsed.invalid || localParsed.invalid || lanParsed.invalid;
+  const isLocalOnly = pairing?.gateway_mode === "local_only" || pairing?.physical_phone_supported === false;
   const qrDataUrl = typeof pairing?.pairing_qr_svg === "string"
     && /^\s*<svg(?:\s|>)/i.test(pairing.pairing_qr_svg)
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.pairing_qr_svg)}`
     : null;
 
   async function createPairing() {
-    if (!demoApi || typeof demoApi.createSession !== "function" || loading) return;
+    if (!demoApi || typeof demoApi.createSession !== "function" || loading || resetting) return;
     setLoading(true);
     setError("");
     setPairing(null);
     try {
-      const result = await demoApi.createSession();
+      const payload = selectedPersonaId ? { personaId: selectedPersonaId } : {};
+      const result = await demoApi.createSession(payload);
       if (!result || typeof result.session_id !== "string" || !result.session_id) {
         throw new TypeError("The gateway returned an invalid pairing session.");
       }
@@ -133,25 +147,78 @@ function PairPhone({ demoApi, enabled, onSessionCreated }) {
     }
   }
 
+  async function resetCurrentSession() {
+    if (!demoApi || typeof demoApi.resetSession !== "function" || !activeSessionId || resetting) return;
+    setResetting(true);
+    setError("");
+    try {
+      await demoApi.resetSession(activeSessionId);
+      setPairing(null);
+      if (typeof onSessionReset === "function") onSessionReset();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Session reset failed.");
+    } finally {
+      setResetting(false);
+    }
+  }
+
   return (
     <>
+      {enabled && Array.isArray(personas) && personas.length > 0 && (
+        <select
+          className="mt-persona-select"
+          aria-label="Synthetic customer profile"
+          value={selectedPersonaId}
+          disabled={loading || resetting}
+          onChange={(event) => setSelectedPersonaId(event.target.value)}
+        >
+          {personas.map((persona) => (
+            <option key={persona.id} value={persona.id}>
+              {persona.display_name || persona.id}
+            </option>
+          ))}
+        </select>
+      )}
       <button className="mt-button secondary mt-pair-button" type="button"
-        disabled={!enabled || !demoApi || typeof demoApi.createSession !== "function" || loading}
+        disabled={!enabled || !demoApi || typeof demoApi.createSession !== "function" || loading || resetting}
         onClick={createPairing}>
         {loading ? "Creating link…" : "Pair phone"}
       </button>
+      {enabled && activeSessionId && typeof demoApi?.resetSession === "function" && (
+        <button
+          className="mt-text-button"
+          type="button"
+          disabled={resetting || loading}
+          onClick={resetCurrentSession}
+        >
+          {resetting ? "Resetting…" : "Reset session"}
+        </button>
+      )}
       {error && <span className="mt-pair-error" role="alert">{error}</span>}
       {pairing && (
         <div className="mt-pairing-panel" role="dialog" aria-label="Pair a synthetic customer phone">
           <button className="mt-pair-close" type="button" aria-label="Close pairing details" onClick={() => setPairing(null)}>×</button>
-          <strong>Pair a phone for this synthetic demo</strong>
-          {qrDataUrl
-            ? <img src={qrDataUrl} alt="One-time phone pairing QR code" />
-            : <p className="mt-muted-copy">{pairingUrl ? "QR image unavailable; use the one-time pairing link below." : "QR and valid pairing URL unavailable; pairing cannot continue."}</p>}
+          <strong>{isLocalOnly ? "Laptop mobile simulator session ready" : "Pair a phone for this synthetic demo"}</strong>
+          {isLocalOnly ? (
+            <p className="mt-muted-copy">
+              <strong>LocalOnly mode (127.0.0.1):</strong> Physical phone QR pairing requires restarting with <code>-Mode PrivateLan</code>.
+            </p>
+          ) : qrDataUrl ? (
+            <img src={qrDataUrl} alt="One-time phone pairing QR code" />
+          ) : (
+            <p className="mt-muted-copy">
+              {pairingUrl ? "QR image unavailable; use the one-time pairing link below." : "QR and valid pairing URL unavailable; pairing cannot continue."}
+            </p>
+          )}
           {pairingUrlInvalid && <p className="mt-inline-error" role="alert">The gateway returned an invalid pairing URL.</p>}
           {typeof pairing.pairing_code === "string" && <p>One-time code: <strong>{pairing.pairing_code}</strong></p>}
-          {pairingUrl && (
-            <a href={pairingUrl} target="_blank" rel="noreferrer">Open pairing URL</a>
+          {localSimulatorUrl && (
+            <a href={localSimulatorUrl} target="_blank" rel="noreferrer">Open laptop mobile simulator</a>
+          )}
+          {!isLocalOnly && phoneLanUrl && phoneLanUrl !== localSimulatorUrl && (
+            <p className="mt-muted-copy">
+              Phone LAN URL: <a href={phoneLanUrl} target="_blank" rel="noreferrer">{phoneLanUrl}</a>
+            </p>
           )}
           {typeof pairing.expires_at === "string" && <small>Expires {pairing.expires_at}</small>}
         </div>
@@ -178,8 +245,55 @@ function mergeEvents(previous, incoming) {
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
+function CustomerShell({ loc }) {
+  if (loc.path === "/pair") {
+    return (
+      <PairScreen
+        onPaired={() => {
+          window.location.hash = "#/pay";
+        }}
+      />
+    );
+  }
+  if (loc.path === "/passport") {
+    return (
+      <PassportPage
+        selectedPaymentId={loc.paymentId}
+        onBack={() => {
+          window.location.hash = "#/pay";
+        }}
+        onSelectPayment={(pid) => {
+          window.location.hash = pid ? `#/passport/${encodeURIComponent(pid)}` : "#/passport";
+        }}
+      />
+    );
+  }
+  return (
+    <PaymentPage
+      onOpenPassport={(pid) => {
+        window.location.hash = pid ? `#/passport/${encodeURIComponent(pid)}` : "#/passport";
+      }}
+    />
+  );
+}
+
 export default function App({ demoApi = null }) {
-  const [route, setRoute] = useState(routeFromHash);
+  const [loc, setLoc] = useState(parseHashRoute);
+
+  useEffect(() => {
+    const updateRoute = () => setLoc(parseHashRoute());
+    window.addEventListener("hashchange", updateRoute);
+    return () => window.removeEventListener("hashchange", updateRoute);
+  }, []);
+
+  if (loc.mode === "customer") {
+    return <CustomerShell loc={loc} />;
+  }
+
+  return <BankApp demoApi={demoApi} route={loc.path} />;
+}
+
+function BankApp({ demoApi = null, route }) {
   const [workspace, setWorkspace] = useState(null);
   const [operatorStatus, setOperatorStatus] = useState(demoApi ? "checking" : "required");
   const [operatorError, setOperatorError] = useState("");
@@ -192,12 +306,6 @@ export default function App({ demoApi = null }) {
   const [sessionId, setSessionId] = useState("");
 
   useEffect(() => {
-    const updateRoute = () => setRoute(routeFromHash());
-    window.addEventListener("hashchange", updateRoute);
-    return () => window.removeEventListener("hashchange", updateRoute);
-  }, []);
-
-  useEffect(() => {
     if (!demoApi || typeof demoApi.getSession !== "function") {
       setOperatorStatus("required");
       setOperatorError("The shared demo gateway client is unavailable.");
@@ -205,7 +313,7 @@ export default function App({ demoApi = null }) {
       return undefined;
     }
     let active = true;
-    demoApi.getSession().then((session) => {
+    demoApi.getSession(null, { actor: "operator" }).then((session) => {
       if (!active) return;
       if (session?.role !== "operator") {
         setOperatorStatus("required");
@@ -245,6 +353,7 @@ export default function App({ demoApi = null }) {
       client: demoApi,
       sessionId: sessionId || null,
       initialCursor: lastSequence.current,
+      actor: "operator",
       onReconcile: ({ session, payments: paymentResult }) => {
         if (!active) return;
         setWorkspace((current) => ({
@@ -272,20 +381,28 @@ export default function App({ demoApi = null }) {
         if (error.status === 401) {
           setOperatorStatus("required");
           setOperatorError(error.message);
+          setSessionId("");
+          setWorkspace(null);
+          setEvents([]);
+          setSelectedPaymentId("");
+          lastSequence.current = 0;
         } else {
           setSessionId("");
+          setEvents([]);
+          setSelectedPaymentId("");
+          setWorkspace((current) => (current ? { ...current, session: null, payments: [] } : null));
           lastSequence.current = 0;
         }
       },
     });
     poller.start();
-    demoApi.bankSummary().then((bankSummary) => {
-      if (active) setWorkspace((current) => ({ ...current, bankSummary }));
-    }).catch((error) => {
-      if (active) {
-        setLoadError(error instanceof Error ? error.message : "Bank aggregates are unavailable.");
-      }
-    });
+    if (typeof demoApi.bankSummary === "function") {
+      demoApi.bankSummary().then((bankSummary) => {
+        if (active) setWorkspace((current) => ({ ...current, bankSummary }));
+      }).catch(() => {
+        // Optional bank aggregate failures must not block live payment synchronization or operator auth.
+      });
+    }
     return () => {
       active = false;
       poller.stop();
@@ -314,6 +431,7 @@ export default function App({ demoApi = null }) {
       setSessionId("");
       setWorkspace(null);
       setEvents([]);
+      setSelectedPaymentId("");
       lastSequence.current = 0;
     } catch (error) {
       setOperatorError(error instanceof Error ? error.message : "Operator sign-out failed.");
@@ -325,6 +443,15 @@ export default function App({ demoApi = null }) {
     setEvents([]);
     lastSequence.current = 0;
     setSelectedPaymentId("");
+  }
+
+  function handleSessionReset() {
+    setSessionId("");
+    setEvents([]);
+    lastSequence.current = 0;
+    setSelectedPaymentId("");
+    setWorkspace((current) => (current ? { ...current, session: null, payments: [] } : null));
+    setRefreshKey((value) => value + 1);
   }
 
   const payments = workspace?.payments || [];
@@ -387,7 +514,10 @@ export default function App({ demoApi = null }) {
             <PairPhone
               demoApi={demoApi}
               enabled={operatorStatus === "authenticated"}
+              personas={workspace?.session?.personas || []}
+              activeSessionId={sessionId || workspace?.session?.session_id || ""}
               onSessionCreated={handleSessionCreated}
+              onSessionReset={handleSessionReset}
             />
             {operatorStatus === "authenticated" && (
               <button type="button" className="mt-text-button" onClick={logout}>Sign out</button>

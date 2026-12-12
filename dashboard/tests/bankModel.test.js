@@ -39,6 +39,7 @@ test("explains only approved reason codes and labels provenance explicitly", () 
   assert.equal(reasonDescription({ code: "RAPID_FORWARDING" }), "Money was transferred onward unusually quickly.");
   assert.equal(reasonDescription({ code: "UNRECOGNIZED_REASON" }), null);
   assert.equal(evidenceLabel("SCENARIO_FIXTURE"), "Scenario risk evidence");
+  assert.equal(evidenceLabel("RULE_BASED"), "Behavioural rule monitoring");
   assert.equal(evidenceLabel("UNAVAILABLE"), "Evidence unavailable");
   assert.equal(evidenceLabel("OTHER"), "Evidence source unavailable");
 });
@@ -48,10 +49,12 @@ test("deduplicates payment rows and groups only actionable session events", () =
   assert.deepEqual(uniquePayments([payment, { ...payment, status: "updated" }]), [{ ...payment, status: "updated" }]);
   const grouped = reviewEvents([
     { event_type: "REVIEW_NOTICE", payment_id: "payment-1", seq: 1 },
-    { event_type: "CUSTOMER_RESPONSE", payment_id: "payment-1", seq: 2 },
-    { event_type: "SCENARIO_STEP", payment_id: "payment-2", seq: 3 },
+    { event_type: "BEHAVIOURAL_RULE_ALERT", payment_id: "payment-1", seq: 2 },
+    { event_type: "CUSTOMER_RESPONSE", payment_id: "payment-1", seq: 3 },
+    { event_type: "BANK_REVIEW_UPDATED", payment_id: "payment-1", seq: 4 },
+    { event_type: "SCENARIO_STEP", payment_id: "payment-2", seq: 5 },
   ]);
-  assert.deepEqual(grouped.get("payment-1").map((event) => event.seq), [1, 2]);
+  assert.deepEqual(grouped.get("payment-1").map((event) => event.seq), [1, 2, 3, 4]);
   assert.equal(grouped.has("payment-2"), false);
 });
 

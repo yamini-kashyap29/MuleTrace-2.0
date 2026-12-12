@@ -53,7 +53,7 @@ export default function PaymentsPage({
                 </td>
                 <td><strong>{payment.src_bank || "Unavailable"}</strong><span className="mt-arrow" aria-hidden="true"> → </span><strong>{payment.dst_bank || "Unavailable"}</strong></td>
                 <td className="mt-amount">{formatRupees(payment.amount_paise)}</td>
-                <td>{formatTimestamp(payment.occurred_at || payment.timestamp)}</td>
+                <td>{formatTimestamp(payment.occurred_at || payment.created_at || payment.timestamp || payment.ts)}</td>
                 <td><span className="mt-status-pill">{paymentStatus(payment.status)}</span></td>
                 <td>{assessmentState(payment.assessment)}</td>
                 <td>{evidenceLabel(payment.evidence_source)}</td>

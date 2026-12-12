@@ -22,6 +22,11 @@ MIN_SESSION_TTL_SEC = 60
 MAX_SESSION_TTL_SEC = 7200
 MIN_PAIR_TTL_SEC = 30
 MAX_PAIR_TTL_SEC = 600
+DEFAULT_RULE_HIGH_VALUE_PAISE = 10_000_000      # ₹1,00,000.00
+DEFAULT_RULE_VELOCITY_COUNT = 3                 # >= 3 distinct accepted payments
+DEFAULT_RULE_VELOCITY_WINDOW_SEC = 60           # within 60 seconds
+DEFAULT_RULE_CUMULATIVE_PAISE = 30_000_000      # ₹3,00,000.00
+DEFAULT_RULE_CUMULATIVE_WINDOW_SEC = 300        # within 5 minutes
 
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -249,6 +254,70 @@ class GatewaySettings:
     rate_limit_rpm: int
     pair_entry_path: str
     allowed_dev_origins: frozenset[str]
+    pairing_mode: str = "auto"
+    rule_high_value_paise: int = DEFAULT_RULE_HIGH_VALUE_PAISE
+    rule_velocity_count: int = DEFAULT_RULE_VELOCITY_COUNT
+    rule_velocity_window_sec: int = DEFAULT_RULE_VELOCITY_WINDOW_SEC
+    rule_cumulative_amount_paise: int = DEFAULT_RULE_CUMULATIVE_PAISE
+    rule_cumulative_window_sec: int = DEFAULT_RULE_CUMULATIVE_WINDOW_SEC
+
+
+ALLOWED_PAIRING_MODES: frozenset[str] = frozenset({"auto", "local_only", "private_lan"})
+
+
+def resolve_effective_pairing_mode(cfg: GatewaySettings) -> str:
+    """Resolve effective pairing mode ('local_only' or 'private_lan')."""
+    raw = (cfg.pairing_mode or "auto").strip().lower()
+    if raw == "local_only":
+        return "local_only"
+    if raw == "private_lan":
+        return "private_lan"
+    has_explicit_lan = bool(
+        (os.environ.get("MULETRACE_LAN_ORIGIN") or os.environ.get("MULETRACE_DEMO_LAN_URL") or "").strip()
+    )
+    if has_explicit_lan or not is_loopback_host(cfg.host):
+        return "private_lan"
+    return "local_only"
+
+
+def resolve_session_pairing_urls(cfg: GatewaySettings, pairing_code: str) -> dict[str, Any]:
+    """
+    Build mode-accurate pairing URLs for the laptop simulator and physical phone QR.
+
+    - In `local_only` mode (bound to 127.0.0.1): returns a reachable loopback simulator URL
+      and leaves `lan_origin` / `lan_pairing_url` as None.
+    - In `private_lan` mode (bound to 0.0.0.0 or explicit LAN origin): returns the LAN URL
+      for phone QR scanning AND a loopback `local_pairing_url` for laptop simulator use.
+    """
+    entry_path = "" if cfg.pair_entry_path == "/" else cfg.pair_entry_path
+    local_origin = f"http://127.0.0.1:{cfg.port}"
+    local_pairing_url = f"{local_origin}{entry_path}/#/pair?code={pairing_code}"
+    mode = resolve_effective_pairing_mode(cfg)
+
+    if mode == "local_only":
+        return {
+            "gateway_mode": "local_only",
+            "physical_phone_supported": False,
+            "lan_origin": None,
+            "lan_pairing_url": None,
+            "local_pairing_url": local_pairing_url,
+            "pairing_url": local_pairing_url,
+            "qr_target_url": None,
+            "is_https": False,
+        }
+
+    lan_origin, is_https = resolve_lan_origin(cfg.port)
+    lan_pairing_url = f"{lan_origin}{entry_path}/#/pair?code={pairing_code}"
+    return {
+        "gateway_mode": "private_lan",
+        "physical_phone_supported": True,
+        "lan_origin": lan_origin,
+        "lan_pairing_url": lan_pairing_url,
+        "local_pairing_url": local_pairing_url,
+        "pairing_url": lan_pairing_url,
+        "qr_target_url": lan_pairing_url,
+        "is_https": is_https,
+    }
 
 
 def load_gateway_settings() -> GatewaySettings:
@@ -297,9 +366,15 @@ def load_gateway_settings() -> GatewaySettings:
         2000,
     )
 
-    pair_entry_path = os.environ.get("MULETRACE_PAIR_ENTRY_PATH", "/mobile").strip() or "/mobile"
+    pair_entry_path = os.environ.get("MULETRACE_PAIR_ENTRY_PATH", "/").strip() or "/"
     if not pair_entry_path.startswith("/"):
         pair_entry_path = f"/{pair_entry_path}"
+
+    pairing_mode = os.environ.get("MULETRACE_PAIRING_MODE", "auto").strip().lower() or "auto"
+    if pairing_mode not in ALLOWED_PAIRING_MODES:
+        raise GatewayConfigError(
+            "MULETRACE_PAIRING_MODE must be one of: auto, local_only, private_lan."
+        )
 
     allowed_dev_origins = frozenset(
         {
@@ -310,6 +385,37 @@ def load_gateway_settings() -> GatewaySettings:
             f"http://127.0.0.1:{port}",
             f"http://localhost:{port}",
         }
+    )
+
+    rule_high_value_paise = _bounded_int_env(
+        "MULETRACE_RULE_HIGH_VALUE_PAISE",
+        DEFAULT_RULE_HIGH_VALUE_PAISE,
+        100,
+        100_000_000,
+    )
+    rule_velocity_count = _bounded_int_env(
+        "MULETRACE_RULE_VELOCITY_COUNT",
+        DEFAULT_RULE_VELOCITY_COUNT,
+        2,
+        50,
+    )
+    rule_velocity_window_sec = _bounded_int_env(
+        "MULETRACE_RULE_VELOCITY_WINDOW_SEC",
+        DEFAULT_RULE_VELOCITY_WINDOW_SEC,
+        5,
+        3600,
+    )
+    rule_cumulative_amount_paise = _bounded_int_env(
+        "MULETRACE_RULE_CUMULATIVE_PAISE",
+        DEFAULT_RULE_CUMULATIVE_PAISE,
+        100,
+        500_000_000,
+    )
+    rule_cumulative_window_sec = _bounded_int_env(
+        "MULETRACE_RULE_CUMULATIVE_WINDOW_SEC",
+        DEFAULT_RULE_CUMULATIVE_WINDOW_SEC,
+        10,
+        3600,
     )
 
     return GatewaySettings(
@@ -324,4 +430,10 @@ def load_gateway_settings() -> GatewaySettings:
         rate_limit_rpm=rate_limit_rpm,
         pair_entry_path=pair_entry_path,
         allowed_dev_origins=allowed_dev_origins,
+        pairing_mode=pairing_mode,
+        rule_high_value_paise=rule_high_value_paise,
+        rule_velocity_count=rule_velocity_count,
+        rule_velocity_window_sec=rule_velocity_window_sec,
+        rule_cumulative_amount_paise=rule_cumulative_amount_paise,
+        rule_cumulative_window_sec=rule_cumulative_window_sec,
     )

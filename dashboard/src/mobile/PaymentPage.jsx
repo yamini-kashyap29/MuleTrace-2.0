@@ -365,8 +365,14 @@ export default function PaymentPage({
                         <div className="mp-subtext">
                           {p.src_bank} → {p.dst_bank} · <span className="mp-mono">{p.txn_id}</span>
                         </div>
-                        <div style={{ marginTop: 4 }}>
+                        <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 6 }}>
                           <span className={`mp-status-pill ${pill.cls}`}>{pill.label}</span>
+                          {p.gateway_review && (
+                            <span className="mp-status-pill ok">✓ {p.gateway_review.status}</span>
+                          )}
+                          {!p.gateway_review && p.customer_response?.response === "CONCERN" && (
+                            <span className="mp-status-pill warn">⚠ Concern Logged</span>
+                          )}
                         </div>
                       </div>
                       <div style={{ textAlign: "right" }}>

@@ -45,13 +45,16 @@ export default function BankHome({
   const sessionPayments = uniquePayments(payments).filter((payment) => payment.context === "PRIMARY_SYNTHETIC");
   const paymentIds = new Set(sessionPayments.map((payment) => payment.payment_id));
   const reviews = reviewEvents(events);
-  const reviewCount = [...reviews.keys()].filter((id) => paymentIds.has(id)).length;
+  const reviewCount = sessionPayments.filter(
+    (p) => reviews.has(p.payment_id) || (Array.isArray(p.behavioural_rules) && p.behavioural_rules.length > 0) || p.customer_response?.response === "CONCERN"
+  ).length;
+  const openConcernCount = sessionPayments.filter((p) => p.concern_review_required).length;
   const bankRows = statusesFrom(bankSummary);
   const knownBanks = new Set(bankRows.map((row) => row.bank_code));
   const unmatchedBanks = BANKS.filter((bank) => !knownBanks.has(bank));
   const recent = [...sessionPayments].sort((a, b) => {
-    const timeA = Date.parse(a.occurred_at || "") || Number(a.timestamp) || 0;
-    const timeB = Date.parse(b.occurred_at || "") || Number(b.timestamp) || 0;
+    const timeA = Date.parse(a.occurred_at || a.created_at || "") || Number(a.timestamp || a.ts) || 0;
+    const timeB = Date.parse(b.occurred_at || b.created_at || "") || Number(b.timestamp || b.ts) || 0;
     return timeB - timeA;
   }).slice(0, 6);
   const cases = new Set(events
@@ -78,7 +81,7 @@ export default function BankHome({
 
       <div className="mt-metric-grid">
         <Metric label="Payments this session" value={session?.session_id ? sessionPayments.length : "—"} note={session?.session_id ? "Primary synthetic payments" : "Pair a phone to start a session"} icon="payments" />
-        <Metric label="Needs review" value={session?.session_id ? reviewCount : "—"} note={session?.session_id ? "Backend notices in this session" : "No active demo session"} icon="review" />
+        <Metric label="Needs review" value={session?.session_id ? reviewCount : "—"} note={session?.session_id ? (openConcernCount ? `${openConcernCount} customer concern(s) open` : "Model notices & behavioural rules") : "No active demo session"} icon="review" />
         <Metric label="Active investigations" value={connection === "connected" ? (cases.size || "0") : "—"} note={connection !== "connected" ? "Session data unavailable" : cases.size ? "Scenario case updates received" : "No case updates received"} icon="investigate" />
         <Metric label="Bank aggregates" value={bankRows.length ? `${bankRows.length} / ${BANKS.length}` : "Unavailable"} note="Aggregate backend status only" icon="bank" />
       </div>
@@ -100,11 +103,19 @@ export default function BankHome({
                   <span className="mt-bank-avatar">{(payment.src_bank || "?").slice(0, 1)}</span>
                   <span className="mt-transaction-main">
                     <strong>{payment.src_bank || "Bank unavailable"} <span>to</span> {payment.dst_bank || "Bank unavailable"}</strong>
-                    <small>{paymentReference(payment)} · {formatTimestamp(payment.occurred_at || payment.timestamp)}</small>
+                    <small>{paymentReference(payment)} · {formatTimestamp(payment.occurred_at || payment.created_at || payment.timestamp || payment.ts)}</small>
                   </span>
                   <span className="mt-transaction-right">
                     <strong>{formatRupees(payment.amount_paise)}</strong>
-                    <small>{paymentStatus(payment.status)}</small>
+                    <small>
+                      {payment.concern_review_required
+                        ? "Concern · review required"
+                        : payment.gateway_review
+                          ? `${paymentStatus(payment.status)} · Reviewed`
+                          : Array.isArray(payment.behavioural_rules) && payment.behavioural_rules.length > 0
+                            ? `${paymentStatus(payment.status)} · ${payment.behavioural_rules.length} rule(s)`
+                            : paymentStatus(payment.status)}
+                    </small>
                   </span>
                 </button>
               ))}

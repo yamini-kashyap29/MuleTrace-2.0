@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { formatNumber } from "./bankModel.js";
+import RingAnalyticsSection from "./RingAnalyticsSection.jsx";
 
 function Metric({ label, value }) {
   return <div className="mt-analytics-metric"><span>{label}</span><strong>{value}</strong></div>;
@@ -202,6 +203,7 @@ export default function AnalyticsPage({ demoApi }) {
       {benchmark.status === "loading" && <div className="mt-card mt-empty-state">Loading B4 benchmark…</div>}
       {benchmark.status === "error" && <div className="mt-card mt-error-state" role="alert">B4 benchmark unavailable: {benchmark.error}</div>}
       {benchmark.data && <BenchmarkAnalytics data={benchmark.data} />}
+      <RingAnalyticsSection demoApi={demoApi} />
     </section>
   );
 }

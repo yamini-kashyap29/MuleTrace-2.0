@@ -11,9 +11,10 @@ function responseFields(response) {
   const body = response?.body && typeof response.body === "object" ? response.body : response;
   const detail = body?.detail && typeof body.detail === "object" ? body.detail : body;
   return {
-    httpStatus: response?.http_status ?? response?.httpStatus ?? null,
+    httpStatus: response?.http_status ?? response?.final_http_status ?? response?.httpStatus ?? null,
     status: detail?.status ?? detail?.outcome ?? null,
     code: detail?.code ?? detail?.error ?? detail?.error_code ?? null,
+    duplicateCreated: typeof response?.duplicate_created === "boolean" ? response.duplicate_created : null,
     message: detail?.message ?? detail?.detail ?? response?.message ?? null,
   };
 }
@@ -64,6 +65,9 @@ export default function SecurityChecks({ demoApi }) {
                   <strong>{fields.httpStatus == null ? "HTTP status unavailable" : `HTTP ${fields.httpStatus}`}</strong>
                   {fields.status && <span>Outcome: {String(fields.status).replaceAll("_", " ")}</span>}
                   {fields.code && <span>Code: {fields.code}</span>}
+                  {fields.duplicateCreated !== null && (
+                    <span>Duplicate ledger entry: {fields.duplicateCreated ? "Created" : "Prevented (0 duplicates)"}</span>
+                  )}
                   {fields.message && <span>{String(fields.message)}</span>}
                   {!fields.status && !fields.code && !fields.message && <span>The endpoint returned no displayable outcome details.</span>}
                 </div>

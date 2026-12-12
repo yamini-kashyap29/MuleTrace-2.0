@@ -24,7 +24,9 @@ const RECONCILE_EVENT_TYPES = new Set([
   "ASSESSMENT_AVAILABLE",
   "ASSESSMENT_UNAVAILABLE",
   "REVIEW_NOTICE",
+  "BEHAVIOURAL_RULE_ALERT",
   "CUSTOMER_RESPONSE",
+  "BANK_REVIEW_UPDATED",
   "LEDGER_CONFIRMED",
 ]);
 
@@ -304,11 +306,29 @@ export function createDemoApiClient({ baseUrl = DEMO_API_BASE, actorHint = null 
         ...options,
       }),
 
+    reviewPayment: (paymentId, { disposition, note = "", operationId, sessionId = null }, options = {}) =>
+      request(`/payments/${encodeURIComponent(paymentId)}/review${buildQuery({ session_id: sessionId })}`, {
+        method: "POST",
+        body: {
+          disposition,
+          note: String(note || ""),
+          operation_id: operationId || generateOperationId(),
+        },
+        actor: "operator",
+        ...options,
+      }),
+
     bankSummary: (options = {}) =>
       request("/bank-summary", { actor: "operator", ...options }),
 
     analytics: (options = {}) =>
       request("/analytics", { actor: "operator", ...options }),
+
+    rings: (options = {}) =>
+      request("/rings", { actor: "operator", ...options }),
+
+    ringDetail: (clusterId, options = {}) =>
+      request(`/rings/${encodeURIComponent(clusterId)}`, { actor: "operator", ...options }),
 
     explainPayment: (paymentId, { sessionId = null, ...rest } = {}) =>
       request(

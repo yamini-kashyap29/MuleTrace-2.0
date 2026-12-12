@@ -289,6 +289,18 @@
 .inv-badge--danger { background: #fee2e2; color: #b91c1c; }
 .inv-badge--success { background: #dcfce7; color: #15803d; }
 
+.inv-page input,
+.inv-page select,
+.inv-page textarea {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.875rem;
+  font-family: inherit;
+}
+
 .inv-btn {
   display: inline-flex;
   align-items: center;

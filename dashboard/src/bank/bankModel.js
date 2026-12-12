@@ -25,6 +25,7 @@ const STATUS_TEXT = {
 const EVIDENCE_TEXT = {
   CORE_RESPONSE: "Core backend response",
   GATEWAY_REPORT: "Customer report",
+  RULE_BASED: "Behavioural rule monitoring",
   SCENARIO_FIXTURE: "Scenario risk evidence",
   TRAINED_MODEL: "Trained model evidence",
   UNAVAILABLE: "Evidence unavailable",
@@ -97,7 +98,13 @@ export function uniquePayments(payments) {
 }
 
 export function reviewEvents(events) {
-  const relevant = new Set(["REVIEW_NOTICE", "ASSESSMENT_UNAVAILABLE", "CUSTOMER_RESPONSE"]);
+  const relevant = new Set([
+    "REVIEW_NOTICE",
+    "BEHAVIOURAL_RULE_ALERT",
+    "ASSESSMENT_UNAVAILABLE",
+    "CUSTOMER_RESPONSE",
+    "BANK_REVIEW_UPDATED",
+  ]);
   const byPayment = new Map();
   for (const event of events || []) {
     if (!relevant.has(event?.event_type) || typeof event?.payment_id !== "string") continue;

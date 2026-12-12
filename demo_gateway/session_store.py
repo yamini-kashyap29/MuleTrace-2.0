@@ -21,7 +21,9 @@ ALLOWLISTED_EVENT_TYPES: frozenset[str] = frozenset(
         "ASSESSMENT_AVAILABLE",
         "ASSESSMENT_UNAVAILABLE",
         "REVIEW_NOTICE",
+        "BEHAVIOURAL_RULE_ALERT",
         "CUSTOMER_RESPONSE",
+        "BANK_REVIEW_UPDATED",
         "SCENARIO_STEP",
         "TRACE_READY",
         "CASE_UPDATED",
@@ -34,6 +36,7 @@ ALLOWLISTED_EVIDENCE_SOURCES: frozenset[str] = frozenset(
     {
         "CORE_RESPONSE",
         "TRAINED_MODEL",
+        "RULE_BASED",
         "SCENARIO_FIXTURE",
         "GATEWAY_REPORT",
         "UNAVAILABLE",
@@ -151,6 +154,7 @@ class DemoSession:
     payment_order: list[str] = field(default_factory=list)
     payment_ops: dict[str, OperationRecord] = field(default_factory=dict)
     response_ops: dict[str, OperationRecord] = field(default_factory=dict)
+    review_ops: dict[str, OperationRecord] = field(default_factory=dict)
 
 
 class DemoSessionStore:
@@ -520,6 +524,191 @@ class DemoSessionStore:
                 op.cached_error = cached_error
             op.done_event.set()
 
+    def evaluate_behavioural_rules_for_accepted_payment(
+        self,
+        session_id: str,
+        *,
+        payment_id: str,
+        persona_id: str,
+        amount_paise: int,
+        high_value_paise: int = 10_000_000,
+        velocity_count: int = 3,
+        velocity_window_sec: int = 60,
+        cumulative_amount_paise: int = 30_000_000,
+        cumulative_window_sec: int = 300,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """
+        Thread-safely evaluate gateway-level behavioural demo rules across distinct accepted
+        PRIMARY_SYNTHETIC payments for the same payer without altering model evidence.
+        """
+        with self._lock:
+            session = self.require_active_session(session_id)
+            now_ts = int(self.now())
+            prior_accepted = [
+                p
+                for p in session.payments.values()
+                if p.get("payment_id") != payment_id
+                and p.get("context", "PRIMARY_SYNTHETIC") == "PRIMARY_SYNTHETIC"
+                and p.get("status") not in ("REJECTED", "ERROR")
+                and p.get("persona_id") == persona_id
+            ]
+
+            rules: list[dict[str, Any]] = []
+            amt = int(amount_paise)
+
+            def _fmt_inr(paise_val: int) -> str:
+                whole, frac = divmod(int(paise_val), 100)
+                return f"₹{whole:,}.{frac:02d}"
+
+            # Rule 1: High-value payment request
+            if amt >= int(high_value_paise):
+                rules.append(
+                    {
+                        "rule_id": "HIGH_VALUE_PAYMENT",
+                        "rule_name": "High-value payment threshold",
+                        "evidence_source": "RULE_BASED",
+                        "advisory_only": True,
+                        "payer_id": persona_id,
+                        "observed_amount_paise": amt,
+                        "threshold_paise": int(high_value_paise),
+                        "observed_count": 1,
+                        "window_sec": None,
+                        "triggered_at_ts": now_ts,
+                        "message": (
+                            f"Rule triggered: High-value payment ({_fmt_inr(amt)} >= "
+                            f"{_fmt_inr(high_value_paise)} threshold). Recommended for bank review only."
+                        ),
+                    }
+                )
+
+            # Rule 2: Rapid payment velocity (>= N distinct accepted payments within W sec)
+            vel_recent = [
+                p
+                for p in prior_accepted
+                if 0 <= (now_ts - int(p.get("accepted_ts", now_ts))) <= int(velocity_window_sec)
+            ]
+            vel_count = len(vel_recent) + 1
+            vel_amount_sum = sum(int(p.get("amount_paise", 0)) for p in vel_recent) + amt
+            if vel_count >= int(velocity_count):
+                rules.append(
+                    {
+                        "rule_id": "HIGH_VELOCITY_PAYMENTS",
+                        "rule_name": "High payment velocity",
+                        "evidence_source": "RULE_BASED",
+                        "advisory_only": True,
+                        "payer_id": persona_id,
+                        "observed_amount_paise": vel_amount_sum,
+                        "threshold_count": int(velocity_count),
+                        "observed_count": vel_count,
+                        "window_sec": int(velocity_window_sec),
+                        "triggered_at_ts": now_ts,
+                        "message": (
+                            f"Rule triggered: {vel_count} distinct payments by {persona_id} within "
+                            f"{int(velocity_window_sec)}s (threshold {int(velocity_count)}, combined "
+                            f"{_fmt_inr(vel_amount_sum)}). Recommended for bank review only."
+                        ),
+                    }
+                )
+
+            # Rule 3: Cumulative amount >= threshold within cumulative window
+            cum_recent = [
+                p
+                for p in prior_accepted
+                if 0 <= (now_ts - int(p.get("accepted_ts", now_ts))) <= int(cumulative_window_sec)
+            ]
+            cum_amount_paise = sum(int(p.get("amount_paise", 0)) for p in cum_recent) + amt
+            cum_count = len(cum_recent) + 1
+            if cum_amount_paise >= int(cumulative_amount_paise):
+                rules.append(
+                    {
+                        "rule_id": "CUMULATIVE_HIGH_VALUE",
+                        "rule_name": "High cumulative spend in short window",
+                        "evidence_source": "RULE_BASED",
+                        "advisory_only": True,
+                        "payer_id": persona_id,
+                        "observed_amount_paise": cum_amount_paise,
+                        "threshold_paise": int(cumulative_amount_paise),
+                        "observed_count": cum_count,
+                        "window_sec": int(cumulative_window_sec),
+                        "triggered_at_ts": now_ts,
+                        "message": (
+                            f"Rule triggered: Cumulative { _fmt_inr(cum_amount_paise) } across {cum_count} "
+                            f"distinct payments within {int(cumulative_window_sec)}s "
+                            f"(>= {_fmt_inr(cumulative_amount_paise)} threshold). Recommended for bank review only."
+                        ),
+                    }
+                )
+
+            return now_ts, rules
+
+    def begin_review_operation(
+        self,
+        session_id: str | None,
+        *,
+        payment_id: str,
+        operation_id: str,
+        disposition: str,
+        note: str,
+    ) -> tuple[str, str, OperationRecord]:
+        fingerprint = (payment_id, disposition, note)
+        wait_event: threading.Event | None = None
+        while True:
+            with self._lock:
+                target_id = session_id or self._active_session_id
+                if not target_id:
+                    raise SessionStoreError("ERR_SESSION_NOT_FOUND", 404, "No active session found.")
+                session = self.require_active_session(target_id)
+                if payment_id not in session.payments:
+                    raise SessionStoreError(
+                        "ERR_PAYMENT_NOT_FOUND",
+                        404,
+                        "Payment was not found in this session.",
+                    )
+                existing = session.review_ops.get(operation_id)
+                if existing is None:
+                    rec = OperationRecord(
+                        operation_id=operation_id,
+                        fingerprint=fingerprint,
+                        state="IN_FLIGHT",
+                        payment_id=payment_id,
+                    )
+                    session.review_ops[operation_id] = rec
+                    return "EXECUTE_NEW", target_id, rec
+                if existing.fingerprint != fingerprint:
+                    raise SessionStoreError(
+                        "ERR_OPERATION_CONFLICT",
+                        409,
+                        "Operation ID was already used for a different review disposition.",
+                    )
+                if existing.state == "COMPLETED":
+                    return "RETURN_CACHED", target_id, existing
+                wait_event = existing.done_event
+            if wait_event is not None:
+                wait_event.wait(timeout=10.0)
+
+    def complete_review_operation(
+        self,
+        session_id: str,
+        operation_id: str,
+        *,
+        payment_id: str,
+        review_payload: dict[str, Any] | None = None,
+        cached_error: tuple[str, int, str, bool] | None = None,
+    ) -> None:
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None:
+                return
+            op = session.review_ops.get(operation_id)
+            if op is None:
+                return
+            if review_payload is not None and payment_id in session.payments:
+                session.payments[payment_id]["gateway_review"] = review_payload["gateway_review"]
+            op.state = "COMPLETED"
+            op.cached_result = review_payload
+            op.cached_error = cached_error
+            op.done_event.set()
+
     def begin_response_operation(
         self,
         session_id: str,
@@ -632,6 +821,16 @@ class DemoSessionStore:
 
     def serialize_payment(self, rec: dict[str, Any], *, role: str) -> dict[str, Any]:
         """Serialize a stored payment with role-aware redaction."""
+        assessment = rec.get("assessment")
+        evidence_source = "TRAINED_MODEL" if isinstance(assessment, dict) and assessment.get("available") else "UNAVAILABLE"
+        customer_response = rec.get("customer_response")
+        gateway_review = rec.get("gateway_review")
+        behavioural_rules = list(rec.get("behavioural_rules") or [])
+        concern_open = (
+            isinstance(customer_response, dict)
+            and customer_response.get("response") == "CONCERN"
+            and gateway_review is None
+        )
         out: dict[str, Any] = {
             "payment_id": rec["payment_id"],
             "txn_id": rec.get("txn_id"),
@@ -646,9 +845,15 @@ class DemoSessionStore:
             "recipient_name": rec.get("recipient_name"),
             "context": rec.get("context", "PRIMARY_SYNTHETIC"),
             "created_at": rec["created_at"],
+            "occurred_at": rec["created_at"],
             "ts": rec.get("ts"),
-            "assessment": rec.get("assessment"),
-            "customer_response": rec.get("customer_response"),
+            "evidence_source": evidence_source,
+            "assessment": assessment,
+            "behavioural_rules": behavioural_rules,
+            "behavioural_alert": rec.get("behavioural_alert"),
+            "customer_response": customer_response,
+            "gateway_review": gateway_review,
+            "concern_review_required": concern_open,
             "review_notice": rec.get("review_notice"),
             "error_code": rec.get("error_code"),
             "error_message": rec.get("error_message"),

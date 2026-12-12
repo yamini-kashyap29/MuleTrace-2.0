@@ -10,12 +10,14 @@ adapters, and sanitized JSON errors.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import FastAPI, Path as FastAPIPath, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,7 +30,9 @@ from demo_gateway.config import (
     load_gateway_settings,
     public_personas,
     public_recipients,
+    resolve_effective_pairing_mode,
     resolve_lan_origin,
+    resolve_session_pairing_urls,
 )
 from demo_gateway.core_client import CoreApiClient, CoreApiError
 from demo_gateway.investigation.mappers import GatewayMappingError
@@ -48,6 +52,7 @@ from demo_gateway.payment_service import (
     execute_customer_payment,
     run_security_demonstration,
     submit_customer_payment_response,
+    submit_operator_payment_review,
 )
 from demo_gateway.qr_util import generate_qr_svg
 from demo_gateway.security import (
@@ -101,6 +106,13 @@ class CustomerResponseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation_id: StrictStr = Field(pattern=UUID_PATTERN)
     response: Literal["RECOGNIZED", "CONCERN"]
+
+
+class OperatorReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: StrictStr = Field(pattern=UUID_PATTERN)
+    disposition: Literal["ACKNOWLEDGED", "ESCALATED_FOR_REVIEW", "CLEARED_NO_ACTION"]
+    note: StrictStr = Field(default="", max_length=280)
 
 
 class SecurityDemoRequest(BaseModel):
@@ -382,28 +394,40 @@ def create_gateway_app(
         actor = authenticate_operator(request, cfg)
         validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
 
-        lan_origin, is_https = resolve_lan_origin(cfg.port)
         req_body = body or CreateSessionRequest()
         created = session_store.create_session(
             persona_id=req_body.persona_id,
             ttl_seconds=req_body.ttl_seconds,
             pair_ttl_seconds=req_body.pair_ttl_seconds,
         )
-        entry_path = "" if cfg.pair_entry_path == "/" else cfg.pair_entry_path
-        pairing_url = f"{lan_origin}{entry_path}/#/pair?code={created['pairing_code']}"
-        qr_svg = generate_qr_svg(pairing_url)
+        pairing_info = resolve_session_pairing_urls(cfg, created["pairing_code"])
+        qr_svg = generate_qr_svg(pairing_info["qr_target_url"]) if pairing_info["qr_target_url"] else None
+
+        if pairing_info["gateway_mode"] == "local_only":
+            transport_sec = "loopback_local_only"
+            warning_msg = (
+                "LocalOnly mode is active on 127.0.0.1. Use the laptop simulator URL; "
+                "physical phone QR pairing requires restarting in PrivateLan mode."
+            )
+        else:
+            transport_sec = "https" if pairing_info["is_https"] else "private_lan_http_demo_only"
+            warning_msg = (
+                None
+                if pairing_info["is_https"]
+                else "Synthetic demo over private LAN/hotspot HTTP only; do not use real credentials or public networks."
+            )
 
         return {
             **created,
-            "lan_origin": lan_origin,
-            "pairing_url": pairing_url,
+            "gateway_mode": pairing_info["gateway_mode"],
+            "physical_phone_supported": pairing_info["physical_phone_supported"],
+            "lan_origin": pairing_info["lan_origin"],
+            "lan_pairing_url": pairing_info["lan_pairing_url"],
+            "local_pairing_url": pairing_info["local_pairing_url"],
+            "pairing_url": pairing_info["pairing_url"],
             "pairing_qr_svg": qr_svg,
-            "transport_security": "https" if is_https else "private_lan_http_demo_only",
-            "private_network_warning": (
-                None
-                if is_https
-                else "Synthetic demo over private LAN/hotspot HTTP only; do not use real credentials or public networks."
-            ),
+            "transport_security": transport_sec,
+            "private_network_warning": warning_msg,
         }
 
     @app.post("/demo/v1/pair")
@@ -467,8 +491,11 @@ def create_gateway_app(
             if summary
             else None
         )
+        effective_mode = resolve_effective_pairing_mode(cfg)
         return {
             "role": "operator",
+            "gateway_mode": effective_mode,
+            "physical_phone_supported": effective_mode == "private_lan",
             "session_id": summary["session_id"] if summary else None,
             "expires_at": summary["expires_at"] if summary else None,
             "active_persona": active_persona,
@@ -552,6 +579,11 @@ def create_gateway_app(
             recipient_id=body.recipient_id,
             amount_paise=body.amount_paise,
             operation_id=body.operation_id,
+            rule_high_value_paise=cfg.rule_high_value_paise,
+            rule_velocity_count=cfg.rule_velocity_count,
+            rule_velocity_window_sec=cfg.rule_velocity_window_sec,
+            rule_cumulative_amount_paise=cfg.rule_cumulative_amount_paise,
+            rule_cumulative_window_sec=cfg.rule_cumulative_window_sec,
         )
 
     @app.get("/demo/v1/payments/{payment_id}")
@@ -591,6 +623,24 @@ def create_gateway_app(
             session_id=actor.session_id,
             payment_id=payment_id,
             response_value=body.response,
+            operation_id=body.operation_id,
+        )
+
+    @app.post("/demo/v1/payments/{payment_id}/review")
+    def post_operator_payment_review(
+        payment_id: str,
+        body: OperatorReviewRequest,
+        request: Request,
+        session_id: str | None = Query(default=None, min_length=1, max_length=128),
+    ) -> dict[str, Any]:
+        actor = authenticate_operator(request, cfg)
+        validate_mutation_origin_and_csrf(request, cfg, auth_via_cookie=actor.auth_via_cookie)
+        return submit_operator_payment_review(
+            session_store,
+            session_id=session_id,
+            payment_id=payment_id,
+            disposition=body.disposition,
+            note=body.note,
             operation_id=body.operation_id,
         )
 
@@ -672,6 +722,198 @@ def create_gateway_app(
                 "Historical overview (15,000-account batch) and B4 chronological benchmark "
                 "are separate offline synthetic experiments and are distinct from live session counts."
             ),
+        }
+
+    def _safe_ring_account_ref(raw_id: str, bank: str) -> tuple[str, str]:
+        digest = hmac.new(
+            cfg.operator_token.encode("utf-8"),
+            f"{bank}:{raw_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:12]
+        return f"ring_acct_{digest}", f"{bank or 'BANK'} · …{digest[-4:].upper()}"
+
+    @app.get("/demo/v1/rings")
+    def get_historical_rings(request: Request) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        raw_rings = upstream.rings()
+        rings_list = raw_rings if isinstance(raw_rings, list) else []
+        cleaned_rings: list[dict[str, Any]] = []
+        for row in rings_list:
+            if not isinstance(row, dict) or row.get("cluster") is None:
+                continue
+            raw_banks = row.get("banks")
+            if isinstance(raw_banks, str):
+                banks = [b.strip() for b in raw_banks.split(",") if b.strip()]
+            elif isinstance(raw_banks, list):
+                banks = [str(b).strip() for b in raw_banks if str(b).strip()]
+            else:
+                banks = []
+            cleaned_rings.append(
+                {
+                    "cluster": int(row["cluster"]),
+                    "size": int(row.get("size") or 0),
+                    "banks": banks,
+                    "n_banks": int(row.get("n_banks") or len(banks)),
+                    "mean_risk": float(row["mean_risk"]) if row.get("mean_risk") is not None else None,
+                    "max_risk": float(row["max_risk"]) if row.get("max_risk") is not None else None,
+                    "internal_edges": int(row["internal_edges"]) if row.get("internal_edges") is not None else None,
+                }
+            )
+
+        return {
+            "available": True,
+            "source": "HISTORICAL_SYNTHETIC_ANALYSIS",
+            "algorithm": "NetworkX Louvain community detection (min_size=3)",
+            "summary": {
+                "total_rings": len(cleaned_rings),
+                "multi_bank_rings": sum(1 for r in cleaned_rings if r["n_banks"] > 1),
+                "participating_accounts": sum(r["size"] for r in cleaned_rings),
+                "largest_ring_size": max((r["size"] for r in cleaned_rings), default=0),
+            },
+            "rings": cleaned_rings,
+        }
+
+    @app.get("/demo/v1/rings/{cluster_id}")
+    def get_historical_ring_detail(
+        request: Request,
+        cluster_id: int = FastAPIPath(..., ge=0, le=10000),
+    ) -> dict[str, Any]:
+        authenticate_operator(request, cfg)
+        raw_detail = upstream.ring_detail(cluster_id)
+        summary_raw = raw_detail.get("summary") if isinstance(raw_detail, dict) else None
+        members_raw = raw_detail.get("members") if isinstance(raw_detail, dict) else None
+        if not isinstance(summary_raw, dict):
+            raise SessionStoreError(
+                "ERR_RING_NOT_FOUND",
+                404,
+                f"Historical ring cluster {cluster_id} was not found.",
+            )
+
+        members_list = [m for m in (members_raw or []) if isinstance(m, dict) and m.get("account_id")]
+        member_by_raw_id: dict[str, dict[str, Any]] = {str(m["account_id"]): m for m in members_list}
+
+        raw_to_safe: dict[str, tuple[str, str]] = {}
+
+        def _ref_for(raw_id: str, bank: str) -> tuple[str, str]:
+            if raw_id not in raw_to_safe:
+                raw_to_safe[raw_id] = _safe_ring_account_ref(raw_id, bank)
+            return raw_to_safe[raw_id]
+
+        safe_members: list[dict[str, Any]] = []
+        nodes_by_raw: dict[str, dict[str, Any]] = {}
+        for m in members_list:
+            raw_id = str(m["account_id"])
+            bank = str(m.get("bank") or "UNKNOWN")
+            safe_id, safe_label = _ref_for(raw_id, bank)
+            risk = float(m["risk"]) if m.get("risk") is not None else None
+            safe_members.append(
+                {
+                    "account_ref": safe_id,
+                    "label": safe_label,
+                    "bank": bank,
+                    "risk": risk,
+                    "cluster": int(m.get("cluster") if m.get("cluster") is not None else cluster_id),
+                }
+            )
+            nodes_by_raw[raw_id] = {
+                "id": safe_id,
+                "label": safe_label,
+                "bank": bank,
+                "risk": risk,
+                "cluster": int(m.get("cluster") if m.get("cluster") is not None else cluster_id),
+                "in_ring": True,
+                "role": "RING_MEMBER",
+            }
+
+        # Sort anchors by highest risk to retrieve real transaction edges inside the community
+        anchors = sorted(
+            members_list,
+            key=lambda m: float(m.get("risk") or 0.0),
+            reverse=True,
+        )[:3]
+
+        edges_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+        network_available = False
+        network_unavailable_reason: str | None = None
+
+        if anchors:
+            for anchor in anchors:
+                try:
+                    net = upstream.account_network(str(anchor["account_id"]), hops=2, cap=80)
+                    network_available = True
+                except CoreApiError as exc:
+                    if not network_available:
+                        network_unavailable_reason = exc.message
+                    continue
+
+                for n in net.get("nodes") or []:
+                    raw_id = str(n.get("id") or "")
+                    if not raw_id:
+                        continue
+                    bank = str(n.get("bank") or "UNKNOWN")
+                    safe_id, safe_label = _ref_for(raw_id, bank)
+                    in_ring = raw_id in member_by_raw_id
+                    if raw_id not in nodes_by_raw:
+                        raw_cluster = n.get("cluster")
+                        nodes_by_raw[raw_id] = {
+                            "id": safe_id,
+                            "label": safe_label,
+                            "bank": bank,
+                            "risk": float(n["risk"]) if n.get("risk") is not None else None,
+                            "cluster": int(raw_cluster) if raw_cluster is not None else None,
+                            "in_ring": in_ring,
+                            "role": "RING_MEMBER" if in_ring else "NEIGHBOR_CONTEXT",
+                        }
+
+                for e in net.get("edges") or []:
+                    src_raw = str(e.get("source") or "")
+                    dst_raw = str(e.get("target") or "")
+                    if not src_raw or not dst_raw or src_raw not in nodes_by_raw or dst_raw not in nodes_by_raw:
+                        continue
+                    src_safe = nodes_by_raw[src_raw]["id"]
+                    dst_safe = nodes_by_raw[dst_raw]["id"]
+                    key = (src_safe, dst_safe)
+                    if key not in edges_by_pair:
+                        edges_by_pair[key] = {
+                            "id": f"re_{src_safe[-6:]}_{dst_safe[-6:]}",
+                            "source": src_safe,
+                            "target": dst_safe,
+                            "value_inr": float(e["value"]) if e.get("value") is not None else None,
+                            "n_txn": int(e["n_txn"]) if e.get("n_txn") is not None else None,
+                            "internal_to_ring": (src_raw in member_by_raw_id and dst_raw in member_by_raw_id),
+                        }
+
+                # Stop early once we have observed all expected internal edges for this ring
+                expected_internal = int(summary_raw.get("internal_edges") or 0)
+                observed_internal = sum(1 for edge in edges_by_pair.values() if edge["internal_to_ring"])
+                if expected_internal > 0 and observed_internal >= expected_internal:
+                    break
+        else:
+            network_unavailable_reason = "No member accounts available to build ring network."
+
+        raw_banks = summary_raw.get("banks")
+        banks = (
+            [b.strip() for b in raw_banks.split(",") if b.strip()]
+            if isinstance(raw_banks, str)
+            else list(raw_banks or [])
+        )
+        return {
+            "source": "HISTORICAL_SYNTHETIC_ANALYSIS",
+            "cluster": int(summary_raw.get("cluster", cluster_id)),
+            "summary": {
+                "cluster": int(summary_raw.get("cluster", cluster_id)),
+                "size": int(summary_raw.get("size") or len(safe_members)),
+                "banks": banks,
+                "n_banks": int(summary_raw.get("n_banks") or len(banks)),
+                "mean_risk": float(summary_raw["mean_risk"]) if summary_raw.get("mean_risk") is not None else None,
+                "max_risk": float(summary_raw["max_risk"]) if summary_raw.get("max_risk") is not None else None,
+                "internal_edges": int(summary_raw["internal_edges"]) if summary_raw.get("internal_edges") is not None else None,
+            },
+            "members": safe_members,
+            "network_available": network_available,
+            "network_unavailable_reason": None if network_available else (network_unavailable_reason or "Account neighbourhood graph is unavailable."),
+            "nodes": list(nodes_by_raw.values()),
+            "edges": list(edges_by_pair.values()),
         }
 
     @app.get("/demo/v1/explain/{payment_id}")

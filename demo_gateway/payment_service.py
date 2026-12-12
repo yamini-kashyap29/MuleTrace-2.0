@@ -8,7 +8,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from demo_gateway.config import SYNTHETIC_PERSONAS, SYNTHETIC_RECIPIENTS
+from demo_gateway.config import (
+    DEFAULT_RULE_CUMULATIVE_PAISE,
+    DEFAULT_RULE_CUMULATIVE_WINDOW_SEC,
+    DEFAULT_RULE_HIGH_VALUE_PAISE,
+    DEFAULT_RULE_VELOCITY_COUNT,
+    DEFAULT_RULE_VELOCITY_WINDOW_SEC,
+    SYNTHETIC_PERSONAS,
+    SYNTHETIC_RECIPIENTS,
+)
 from demo_gateway.core_client import CoreApiClient, CoreApiError
 from demo_gateway.session_store import (
     DemoSessionStore,
@@ -63,8 +71,27 @@ def _sign_core_ingest_payload(
     return payload
 
 
-def _build_review_notice(assessment: dict[str, Any]) -> dict[str, Any] | None:
-    """Derive a plain-language review notice from actual backend assessment fields."""
+def _build_review_notice(
+    assessment: dict[str, Any],
+    behavioural_rules: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Derive a plain-language review notice from actual backend assessment and gateway rules."""
+    rules = list(behavioural_rules or [])
+    if rules:
+        names = ", ".join(r["rule_name"] for r in rules)
+        primary_rule = rules[0]
+        return {
+            "required": True,
+            "severity": "REVIEW",
+            "evidence_source": "RULE_BASED",
+            "reason": primary_rule["rule_id"],
+            "triggered_rules": [r["rule_id"] for r in rules],
+            "message": (
+                f"Gateway behavioural rule(s) triggered review recommendation ({names}). "
+                f"{primary_rule['message']} Please confirm whether you recognize this payment."
+            ),
+        }
+
     if not assessment.get("available"):
         reason = assessment.get("unavailable_reason") or "assessment_unavailable"
         return {
@@ -120,6 +147,11 @@ def execute_customer_payment(
     recipient_id: str,
     amount_paise: int,
     operation_id: str,
+    rule_high_value_paise: int = DEFAULT_RULE_HIGH_VALUE_PAISE,
+    rule_velocity_count: int = DEFAULT_RULE_VELOCITY_COUNT,
+    rule_velocity_window_sec: int = DEFAULT_RULE_VELOCITY_WINDOW_SEC,
+    rule_cumulative_amount_paise: int = DEFAULT_RULE_CUMULATIVE_PAISE,
+    rule_cumulative_window_sec: int = DEFAULT_RULE_CUMULATIVE_WINDOW_SEC,
 ) -> dict[str, Any]:
     """
     Validate, server-sign, submit to core /transactions/ingest, and record lifecycle
@@ -263,7 +295,34 @@ def execute_customer_payment(
     raw_assessment = core_res.get("assessment") or {}
     safe_assessment = sanitize_assessment_for_client(raw_assessment)
     assert safe_assessment is not None
-    review_notice = _build_review_notice(safe_assessment)
+
+    accepted_ts, behavioural_rules = store.evaluate_behavioural_rules_for_accepted_payment(
+        session_id,
+        payment_id=payment_id,
+        persona_id=persona_id,
+        amount_paise=int(core_res["amount_paise"]),
+        high_value_paise=rule_high_value_paise,
+        velocity_count=rule_velocity_count,
+        velocity_window_sec=rule_velocity_window_sec,
+        cumulative_amount_paise=rule_cumulative_amount_paise,
+        cumulative_window_sec=rule_cumulative_window_sec,
+    )
+    behavioural_alert = (
+        {
+            "triggered": True,
+            "evidence_source": "RULE_BASED",
+            "advisory_only": True,
+            "severity": "REVIEW_RECOMMENDED",
+            "rule_ids": [r["rule_id"] for r in behavioural_rules],
+            "rule_names": [r["rule_name"] for r in behavioural_rules],
+            "summary": "; ".join(r["message"] for r in behavioural_rules),
+            "evaluated_at": _utc_iso_now(),
+        }
+        if behavioural_rules
+        else None
+    )
+
+    review_notice = _build_review_notice(safe_assessment, behavioural_rules)
     created_at = _utc_iso_now()
 
     payment_record = {
@@ -278,14 +337,19 @@ def execute_customer_payment(
         "dst_account_token": core_res.get("dst_account_token"),
         "audit_event_id": core_res.get("audit_event_id"),
         "model_provenance": raw_assessment.get("model_provenance"),
+        "persona_id": persona_id,
         "sender_name": persona["display_name"],
         "recipient_id": recipient_id,
         "recipient_name": recipient["display_name"],
         "context": "PRIMARY_SYNTHETIC",
         "created_at": created_at,
+        "accepted_ts": accepted_ts,
         "ts": core_res.get("ts"),
         "assessment": safe_assessment,
+        "behavioural_rules": behavioural_rules,
+        "behavioural_alert": behavioural_alert,
         "customer_response": None,
+        "gateway_review": None,
         "review_notice": review_notice,
         "error_code": None,
         "error_message": None,
@@ -335,6 +399,20 @@ def execute_customer_payment(
             src_bank=core_res["src_bank"],
             dst_bank=core_res["dst_bank"],
             message=f"Not enough local history or model evidence yet ({reason}).",
+        )
+
+    if behavioural_rules:
+        store.append_event(
+            session_id,
+            event_type="BEHAVIOURAL_RULE_ALERT",
+            evidence_source="RULE_BASED",
+            status="REVIEW_RECOMMENDED",
+            payment_id=payment_id,
+            txn_id=core_res["txn_id"],
+            amount_paise=core_res["amount_paise"],
+            src_bank=core_res["src_bank"],
+            dst_bank=core_res["dst_bank"],
+            message=behavioural_alert["summary"],
         )
 
     if review_notice is not None:
@@ -425,6 +503,95 @@ def submit_customer_payment_response(
         operation_id,
         payment_id=payment_id,
         response_payload=payload,
+    )
+    return payload
+
+
+_DISPOSITION_LABELS: dict[str, str] = {
+    "ACKNOWLEDGED": "Customer concern acknowledged by bank operator",
+    "ESCALATED_FOR_REVIEW": "Escalated for specialist fraud review (gateway record only)",
+    "CLEARED_NO_ACTION": "Concern reviewed — cleared with no further action",
+}
+
+
+def submit_operator_payment_review(
+    store: DemoSessionStore,
+    *,
+    session_id: str | None,
+    payment_id: str,
+    disposition: str,
+    note: str,
+    operation_id: str,
+) -> dict[str, Any]:
+    """Record an authenticated operator review disposition for a primary synthetic payment."""
+    cleaned_note = (note or "").strip()
+    action, resolved_session_id, op = store.begin_review_operation(
+        session_id,
+        payment_id=payment_id,
+        operation_id=operation_id,
+        disposition=disposition,
+        note=cleaned_note,
+    )
+    if action == "RETURN_CACHED":
+        assert op.cached_result is not None
+        return {**op.cached_result, "idempotent_replay": True}
+
+    payment_detail = store.get_payment(resolved_session_id, payment_id, role="operator")
+    reviewed_at = _utc_iso_now()
+    review_id = f"rev_{uuid.uuid4().hex[:14]}"
+    status_label = _DISPOSITION_LABELS.get(disposition, disposition)
+
+    gateway_review_obj = {
+        "review_id": review_id,
+        "status": disposition,
+        "disposition": disposition,
+        "status_label": status_label,
+        "reviewed_at": reviewed_at,
+        "operator_role": "operator",
+        "operation_id": operation_id,
+        "note": cleaned_note or None,
+        "payment_id": payment_id,
+        "txn_id": payment_detail.get("txn_id"),
+        "record_scope": "GATEWAY_REVIEW_RECORD",
+        "ledger_effect": "NONE",
+        "core_intervention_supported": False,
+        "core_limitation": (
+            "Primary pending payments are validated pending processing; core ledger holds/releases "
+            "require an investigation case on eligible settled/scenario transactions."
+        ),
+    }
+
+    note_suffix = f" Note: {cleaned_note}" if cleaned_note else ""
+    msg = (
+        f"Bank review recorded ({status_label}) for {payment_detail.get('txn_id') or payment_id}."
+        f"{note_suffix} (Gateway review record only; core ledger remains unchanged.)"
+    )
+    event = store.append_event(
+        resolved_session_id,
+        event_type="BANK_REVIEW_UPDATED",
+        evidence_source="GATEWAY_REPORT",
+        status=disposition,
+        payment_id=payment_id,
+        txn_id=payment_detail.get("txn_id"),
+        amount_paise=payment_detail.get("amount_paise"),
+        src_bank=payment_detail.get("src_bank"),
+        dst_bank=payment_detail.get("dst_bank"),
+        message=msg,
+    )
+    payload = {
+        "session_id": resolved_session_id,
+        "payment_id": payment_id,
+        "txn_id": payment_detail.get("txn_id"),
+        "gateway_review": gateway_review_obj,
+        "event_seq": event["seq"],
+        "ledger_effect": "NONE",
+        "idempotent_replay": False,
+    }
+    store.complete_review_operation(
+        resolved_session_id,
+        operation_id,
+        payment_id=payment_id,
+        review_payload=payload,
     )
     return payload
 
@@ -606,6 +773,7 @@ def run_security_demonstration(
         "operation_id": operation_id,
         "txn_id": txn_id,
         "executed_at": _utc_iso_now(),
+        "http_status": status,
         "final_http_status": status,
         "outcome": outcome,
         "code": code,

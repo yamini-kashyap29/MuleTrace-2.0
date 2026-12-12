@@ -80,7 +80,7 @@ export default function AuditPage({
       {!gatewayAvailable ? (
         <EmptyState
           title="Demo gateway client not connected"
-          description="AuditPage requires Yamini's shared demoApi client (/demo/v1/audit). No silent mock fallback is active."
+          description="Audit log requires an active operator gateway connection. No silent mock fallback is active."
         />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>

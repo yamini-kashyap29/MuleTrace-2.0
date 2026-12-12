@@ -41,8 +41,11 @@ import {
 | `submitPayment({ recipientId, amountPaise, operationId })` | customer | `POST /demo/v1/payments` |
 | `getPayment(paymentId, { sessionId = null })` | scoped | `GET /demo/v1/payments/{payment_id}` |
 | `submitCustomerResponse(paymentId, { response, operationId })` | customer | `POST /demo/v1/payments/{payment_id}/response` |
+| `reviewPayment(paymentId, { disposition, note, operationId, sessionId })` | operator | `POST /demo/v1/payments/{payment_id}/review` |
 | `bankSummary()` | operator | `GET /demo/v1/bank-summary` |
 | `analytics()` | operator | `GET /demo/v1/analytics` |
+| `rings()` | operator | `GET /demo/v1/rings` |
+| `ringDetail(clusterId)` | operator | `GET /demo/v1/rings/{cluster_id}` |
 | `explainPayment(paymentId, { sessionId = null })` | operator | `GET /demo/v1/explain/{payment_id}` |
 | `securityDemo({ kind, operationId })` | operator | `POST /demo/v1/security-demo` |
 | `getScenarioStatus(scenarioId)` | operator | `GET /demo/v1/scenarios/{scenario_id}` |
@@ -58,11 +61,21 @@ import {
 
 ---
 
-## 2. Mobile Module Exports (`dashboard/src/mobile/index.js`)
+## 2. Integrated Application Routes (`dashboard/src/App.jsx`)
 
-- `PairScreen({ onPaired })` — registers on `/#/pair`
-- `PaymentPage({ sessionId, initialView, initialPassportId, onOpenPassport })` — registers on `/#/pay`
-- `PassportPage({ sessionId, selectedPaymentId, onBack, onSelectPayment })` — registers on `/#/passport/:paymentId`
+Served directly from the single gateway origin (`http://127.0.0.1:8001`):
+
+- **Customer routes** (`dashboard/src/mobile/index.js`, default `MULETRACE_PAIR_ENTRY_PATH="/"`):
+  - `/#/pair` -> `PairScreen({ onPaired })`
+  - `/#/pay` -> `PaymentPage({ sessionId, initialView, initialPassportId, onOpenPassport })`
+  - `/#/passport/:paymentId` -> `PassportPage({ sessionId, selectedPaymentId, onBack, onSelectPayment })`
+- **Operator routes** (`dashboard/src/bank/` + `dashboard/src/investigation/`, loopback-only):
+  - `/#/bank` -> `BankHome` + `SecurityChecks`
+  - `/#/bank/payments` -> `PaymentsPage`
+  - `/#/bank/alerts` -> `AlertsPage`
+  - `/#/bank/analytics` -> `AnalyticsPage`
+  - `/#/bank/investigate` -> `InvestigationPage`
+  - `/#/bank/audit` -> `AuditPage`
 
 ---
 
@@ -94,8 +107,10 @@ HTTP `429` responses include a `Retry-After` header in seconds.
 ```
 
 ### Pairing Creation (`POST /demo/v1/sessions`) & Redemption (`POST /demo/v1/pair`)
-- `POST /demo/v1/sessions` returns `{ session_id, persona_id, created_at, expires_at, pairing_code, pair_expires_at, lan_origin, pairing_url, pairing_qr_svg, transport_security, private_network_warning }`.
-  - `pairing_qr_svg`: inline `<svg ...>` generated locally by `qrcode`.
+- `POST /demo/v1/sessions` returns `{ session_id, persona_id, created_at, expires_at, pairing_code, pair_expires_at, gateway_mode, physical_phone_supported, lan_origin, lan_pairing_url, local_pairing_url, pairing_url, pairing_qr_svg, transport_security, private_network_warning }`.
+  - In `local_only` mode (`127.0.0.1`), `pairing_url` and `local_pairing_url` use `http://127.0.0.1:<port>/#/pair?code=...`, `lan_origin`/`lan_pairing_url`/`pairing_qr_svg` are `null`, and `physical_phone_supported` is `false`.
+  - In `private_lan` mode (`0.0.0.0`), `lan_pairing_url` / `pairing_url` / `pairing_qr_svg` encode `http://<LAN_IP>:<port>/#/pair?code=...` for physical phone scanning while `local_pairing_url` provides a reachable `http://127.0.0.1:<port>/#/pair?code=...` simulator link.
+  - `pairing_qr_svg`: inline `<svg ...>` generated locally by `qrcode` (in `private_lan` mode).
 - `POST /demo/v1/pair` sets `HttpOnly` `mt_demo_customer` cookie and returns `{ paired: true, role: "customer", session_id, persona_id, expires_at, active_persona, personas, recipients }`.
 
 ### Assessment Response (embedded in Payment & Passport)
@@ -130,7 +145,9 @@ When `available === false`, `risk_score` is `null` and `unavailable_reason` expl
   "recipient_name": "Kiran Fresh Mart · PYTM",
   "context": "PRIMARY_SYNTHETIC",
   "created_at": "2026-12-12T00:00:00Z",
+  "occurred_at": "2026-12-12T00:00:00Z",
   "ts": 1765480000,
+  "evidence_source": "TRAINED_MODEL",
   "assessment": { ... },
   "customer_response": null,
   "review_notice": { "required": true, "severity": "INFO", "evidence_source": "TRAINED_MODEL", "reason": "PARTIAL_LOCAL_EVIDENCE", "message": "..." },
@@ -223,6 +240,7 @@ When `available === false`, `risk_score` is `null` and `unavailable_reason` expl
   "operation_id": "uuid",
   "txn_id": "SECDEMO_...",
   "executed_at": "2026-12-12T00:00:00Z",
+  "http_status": 200,
   "final_http_status": 200,
   "outcome": "IDEMPOTENT_RETRY_MATCHED",
   "code": "IDEMPOTENT_REPLAY",
