@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { formatNumber } from "./bankModel.js";
+import { BenchmarkVisuals } from "../shared/PresentationExtras.jsx";
 
 function Metric({ label, value }) {
   return <div className="mt-analytics-metric"><span>{label}</span><strong>{value}</strong></div>;
@@ -110,6 +111,7 @@ function BenchmarkAnalytics({ data }) {
         </div>
       </div>
       <p className="mt-muted-copy">A separate ring-disjoint chronological synthetic experiment. Ranking metrics are not calibrated fraud probabilities.</p>
+      <BenchmarkVisuals data={data} />
       <div className="mt-table-wrap">
         <table className="mt-table">
           <thead><tr><th>Model</th><th>Test n</th><th>Positives</th><th>PR-AUC</th><th>Recall @ 1% FPR</th><th>Recall @ 5%</th><th>Precision @ 5%</th><th>FPR @ 5%</th><th>Ring recall @ 5%</th><th>High-activity FP</th><th>F1</th><th>Inference / account</th></tr></thead>

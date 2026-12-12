@@ -1,4 +1,5 @@
 import React from "react";
+import { DemoGuide } from "../shared/PresentationExtras.jsx";
 import AssessmentCard from "./AssessmentCard.jsx";
 import {
   evidenceLabel,
@@ -75,6 +76,8 @@ export default function BankHome({
             : operatorStatus === "required" || operatorStatus === "signing-in" ? "Sign-in required" : "Gateway unavailable"}
         </span>
       </div>
+
+      <DemoGuide />
 
       <div className="mt-metric-grid">
         <Metric label="Payments this session" value={session?.session_id ? sessionPayments.length : "—"} note={session?.session_id ? "Primary synthetic payments" : "Pair a phone to start a session"} icon="payments" />

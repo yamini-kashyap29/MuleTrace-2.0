@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import "./investigation.css";
+import { InvestigationSummary } from "../shared/PresentationExtras.jsx";
 import StatusBadge from "./components/StatusBadge";
 import EmptyState from "./components/EmptyState";
 import ErrorBanner from "./components/ErrorBanner";
@@ -157,6 +158,8 @@ export default function InvestigationPage({
               onHold={caseReview.holdTransaction}
               onRelease={caseReview.releaseTransaction}
             />
+
+            <InvestigationSummary scenarioId={selectedScenario} status={replay.status} traceData={trace.traceData} caseData={caseReview.caseData} ledgerResult={caseReview.ledgerResult} busy={replay.loading || replay.mutating || trace.loading || trace.error || caseReview.loading || caseReview.mutating} />
 
             <details className="inv-details">
               <summary>Technical session details</summary>
