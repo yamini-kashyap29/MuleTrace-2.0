@@ -45,16 +45,35 @@ The new UI and gateway are additive. The existing core remains unchanged.
 
 ```mermaid
 flowchart TB
-    P["MulePay · physical phone"] <-->|"Scoped demo session"| G["NEW: thin demo gateway"]
-    B["Bank command centre · laptop"] <-->|"Operator-only"| G
-    I["Investigation workspace · laptop"] <-->|"Operator-only"| G
-    G <-->|"Allowlisted API calls · loopback"| A["EXISTING FastAPI backend"]
-    A --> S["HMAC · nonce · tokenization · idempotency"]
-    A --> M["Bank-local XGBoost · SHAP"]
-    A --> L["Synthetic ledger · 4 SQLite bank databases"]
-    A --> T["Trace · intervention · audit"]
-    T --> H["Tokenized hub"]
-    A --> R["Existing batch / benchmark artifacts"]
+    subgraph Client["Frontend · React 18 + Vite 5 + Cytoscape + Recharts"]
+        P["MulePay · Mobile UI\n(Phone · LAN/Hotspot)"]
+        B["Bank Command Centre\n(Laptop · Operator)"]
+        I["Investigation & Audit\n(Laptop · Cytoscape Graph)"]
+    end
+
+    subgraph Gateway["Thin Demo Gateway · FastAPI (Port 8080)"]
+        G["/demo/v1/* · Scoped Sessions\n1-2s Polling · Event Cursor (seq)\nHMAC Signing (mulenet.privacy)"]
+    end
+
+    subgraph Core["Core Backend · FastAPI Loopback (:8000)"]
+        S["Security & Auth\nHMAC-SHA256 · Nonce Replay\nTokenization · Idempotency"]
+        M["ML & Explainability\nBank-Local XGBoost · TreeSHAP\nFedGraphSAGE (PyTorch)"]
+        L["Synthetic Ledger · 4 SQLite DBs\nHDFC · ICIC · PYTM · SBIN"]
+        T["Investigation Engine\nCross-Bank Tracer · Cases\nHold/Release · Hash-Chain Audit"]
+    end
+
+    H["Tokenized Hub\nCross-Bank Signals"]
+    R["Offline Artifacts\nB4 Benchmark · Meta"]
+
+    P <-->|"HTTPS/HTTP · Customer Session"| G
+    B <-->|"Loopback · Operator Session"| G
+    I <-->|"Loopback · Operator Session"| G
+    G <-->|"Allowlisted Loopback HTTP"| Core
+    S --> M
+    M --> L
+    L --> T
+    T --> H
+    Core --> R
 ```
 
 - React 18, Vite 5, Recharts and Cytoscape; reuse the existing stack.
